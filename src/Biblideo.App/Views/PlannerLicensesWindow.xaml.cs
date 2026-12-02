@@ -74,7 +74,7 @@ public partial class PlannerLicensesWindow : Window
                     row.CompanyReference, StringComparison.OrdinalIgnoreCase)).Select(license => license.ClientId).Distinct().ToArray();
                 var byName = Customers.Where(client => SameName(client.Name, row.CompanyReference) || SameName(client.Name, row.CompanyName)).ToArray();
                 Guid? clientId = saved?.ClientId ?? (sameReference.Length == 1 ? sameReference[0] : byName.Length == 1 ? byName[0].Id : null);
-                return new ReviewLine(row, clientId, saved?.MailModule ?? string.Empty, selected: true);
+                return new ReviewLine(row, clientId, saved?.MailModule ?? string.Empty, selected: false);
             }).ToArray();
 
             var suggestions = _review.Where(row => row.ClientId.HasValue)
@@ -92,7 +92,7 @@ public partial class PlannerLicensesWindow : Window
             _isPreview = true;
             ReviewGrid.ItemsSource = _review;
             CheckReview();
-            ReviewActionText.Text = $"{raw.Length} lignes lues · {rows.Length} droits à contrôler. Les lignes du CSV seront disponibles pour le renouvellement dès leur enregistrement.";
+            ReviewActionText.Text = $"{raw.Length} lignes lues · {rows.Length} droits à contrôler. Coche une ligne pour tester ou utilise « Cocher les lignes prêtes », puis enregistre.";
         });
     }
 
@@ -134,7 +134,7 @@ public partial class PlannerLicensesWindow : Window
     private void LinkGroup_Click(object sender, RoutedEventArgs e)
     {
         Commit(ReviewGrid);
-        if (!CanEdit || ReviewGrid.SelectedItem is not ReviewLine { ClientId: { } id } current)
+        if (!CanEdit || FocusedReviewLine() is not { ClientId: { } id } current)
         {
             ReviewActionText.Text = "Choisis une ligne, puis une fiche dans la colonne « Fiche client Nexus ».";
             return;
@@ -153,7 +153,7 @@ public partial class PlannerLicensesWindow : Window
     private void CodeGroup_Click(object sender, RoutedEventArgs e)
     {
         Commit(ReviewGrid);
-        if (!CanEdit || ReviewGrid.SelectedItem is not ReviewLine current || string.IsNullOrWhiteSpace(current.MailModule))
+        if (!CanEdit || FocusedReviewLine() is not { } current || string.IsNullOrWhiteSpace(current.MailModule))
         {
             ReviewActionText.Text = "Choisis une ligne et renseigne son « Module mail » avec la valeur qui suit module= dans le mail TopSolid.";
             return;
@@ -169,6 +169,17 @@ public partial class PlannerLicensesWindow : Window
         ReviewActionText.Text = targets.Length == 0
             ? $"Aucune autre ligne sans code pour « {current.Module} », version {current.Source.Version}."
             : $"Code « {code} » recopié sur {targets.Length} autre(s) ligne(s) du module « {current.Module} ». Coche les lignes à conserver, puis enregistre.";
+    }
+
+    private ReviewLine? FocusedReviewLine() => ReviewGrid.SelectedItem as ReviewLine ?? ReviewGrid.CurrentItem as ReviewLine;
+
+    private void SelectReady_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanEdit || !_isPreview) return;
+        CheckReview(selectReady: true);
+        var selected = _review.Count(row => row.Selected);
+        ReviewActionText.Text = selected == 0 ? "Aucune ligne prête à enregistrer. Consulte la colonne Contrôle."
+            : $"{selected} ligne(s) prête(s) cochée(s). Vérifie les écarts éventuels avant d’enregistrer.";
     }
 
     private void Check_Click(object sender, RoutedEventArgs e)
@@ -202,11 +213,12 @@ public partial class PlannerLicensesWindow : Window
         }
     }
 
-    private PlannerLicense[] CheckReview()
+    private PlannerLicense[] CheckReview(bool selectReady = false)
     {
         Commit(ReviewGrid);
-        var selected = _review.Where(row => row.Selected).ToArray();
-        var duplicate = selected.GroupBy(row => row.EditedRow.Identity).Where(group => group.Count() > 1)
+        var candidates = _review.Where(row => selectReady ? row.SavedIdentity is null : row.Selected).ToArray();
+        var selected = candidates.ToHashSet();
+        var duplicate = candidates.GroupBy(row => row.EditedRow.Identity).Where(group => group.Count() > 1)
             .Select(group => group.Key).ToHashSet();
         var approved = new List<PlannerLicense>();
         foreach (var line in _review)
@@ -233,8 +245,13 @@ public partial class PlannerLicensesWindow : Window
             line.Check = module.Length == 0 ? "Code module du mail à confirmer."
                 : latest is null ? "Aucun mail archivé correspondant."
                 : latest != date ? $"Écart · dernier mail {latest:dd/MM/yyyy}" : "Concorde avec le dernier mail.";
-            if (line.Selected) approved.Add(new(line.ClientId!.Value, row, date, module));
+            if (selected.Contains(line)) approved.Add(new(line.ClientId!.Value, row, date, module));
         }
+        if (selectReady)
+        {
+            foreach (var line in _review) line.Selected = selected.Contains(line) && line.CanSave;
+        }
+        var checkedCount = _review.Count(row => row.Selected);
         var current = ReviewGrid.SelectedItem;
         ReviewGrid.Items.Refresh();
         if (current is not null) ReviewGrid.SelectedItem = current;
@@ -242,8 +259,9 @@ public partial class PlannerLicensesWindow : Window
         var waiting = remaining == 0 ? string.Empty : $" · {remaining} ligne(s) du CSV à enregistrer";
         ReviewResultText.Text = _review.Length == 0
             ? "Le registre est vide. Ouvre le CSV Planner, choisis les fiches clients, puis enregistre les lignes cochées."
-            : $"{selected.Length} cochée(s) · {approved.Count} prête(s) · {selected.Length - approved.Count} bloquée(s){waiting}.";
+            : $"{checkedCount} cochée(s) · {approved.Count} prête(s) · {checkedCount - approved.Count} bloquée(s){waiting}.";
         SaveButton.IsEnabled = CanEdit && _review.Length > 0;
+        SelectReadyButton.IsEnabled = CanEdit && remaining > 0;
         ReviewGrid.IsReadOnly = !CanEdit;
         return approved.ToArray();
     }

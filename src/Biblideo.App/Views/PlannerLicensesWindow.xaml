@@ -165,6 +165,8 @@
                         <WrapPanel>
                             <Button x:Name="ReadButton" Content="Ouvrir le CSV Planner" Click="Read_Click" Margin="0,0,8,6" Style="{StaticResource PrimaryButton}"/>
                             <Button Content="Voir le registre enregistré" Click="ReviewSaved_Click" Margin="0,0,8,6"/>
+                            <Button x:Name="SelectReadyButton" Content="Cocher les lignes prêtes" Click="SelectReady_Click" Margin="0,0,8,6"
+                                    ToolTip="Coche les lignes du CSV qui peuvent être enregistrées. Les lignes en conflit restent à vérifier."/>
                             <Button Content="Vérifier les lignes cochées" Click="Check_Click" Margin="0,0,8,6"
                                     ToolTip="Signale les champs manquants et compare les échéances aux mails archivés."/>
                             <Button x:Name="LinkGroupButton" Content="Réutiliser la fiche pour cette société" Click="LinkGroup_Click" Margin="0,0,8,6"
