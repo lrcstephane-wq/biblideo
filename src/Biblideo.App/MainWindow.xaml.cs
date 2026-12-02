@@ -1,7 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Runtime.InteropServices;
-using System.Windows.Interop;
 using Biblideo.App.Views;
 using Biblideo.App.Services;
 using Biblideo.Core.Models;
@@ -30,7 +28,7 @@ public partial class MainWindow : Window
         }
         foreach (var button in NavigationButtons) button.IsEnabled = false;
         Loaded += MainWindow_Loaded;
-        SourceInitialized += (_, _) => ApplyDarkTitleBar();
+        SourceInitialized += (_, _) => WindowAppearance.ApplyDarkTitleBar(this);
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -186,16 +184,4 @@ public partial class MainWindow : Window
         _settings = settings;
         _clientSettings = clientSettings;
     }
-
-    private void ApplyDarkTitleBar()
-    {
-        if (!OperatingSystem.IsWindows()) return;
-        var enabled = 1;
-        var handle = new WindowInteropHelper(this).Handle;
-        if (DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int)) != 0)
-            DwmSetWindowAttribute(handle, 19, ref enabled, sizeof(int));
-    }
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 }
