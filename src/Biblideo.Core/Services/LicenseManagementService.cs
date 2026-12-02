@@ -51,20 +51,38 @@ public sealed partial class LicenseManagementService
         {
             var id = KeyFingerprint(field.Key);
             var label = field.Key.Length >= 9 ? $"{field.Key[..3]}…{field.Key[^4..]}" : $"Réf. {id[..8]}";
-            return new ArchivedBiblideoLicense(id, label, field.ExpiryDate);
+            return new ArchivedBiblideoLicense(id, label, field.ExpiryDate, field.Version, field.Module, KeyFingerprint(field.Key, normalizeMachine: false));
         }).ToArray();
 
     public static string? FindLicenseKey(string? body, string keyId) =>
         ReadLicenseFields(body).FirstOrDefault(field => KeyFingerprint(field.Key) == keyId).Key;
 
-    private static string KeyFingerprint(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    public static string KeyFingerprint(string key, bool normalizeMachine = true)
+    {
+        if (normalizeMachine && key.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) key = key.ToUpperInvariant();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    }
 
-    private static IEnumerable<(string Key, DateTime ExpiryDate)> ReadLicenseFields(string? body)
+    private static IEnumerable<(string Key, DateTime ExpiryDate, string? Version, string? Module)> ReadLicenseFields(string? body)
     {
         if (string.IsNullOrWhiteSpace(body)) yield break;
         string? key = null;
+        string? version = null;
+        string? module = null;
         foreach (Match field in LicenseFieldRegex().Matches(body))
         {
+            if (field.Groups["version"].Success)
+            {
+                version = field.Groups["version"].Value;
+                continue;
+            }
+
+            if (field.Groups["module"].Success)
+            {
+                module = field.Groups["module"].Value.Trim();
+                continue;
+            }
+
             if (field.Groups["key"].Success)
             {
                 key = field.Groups["key"].Length > 0 ? field.Groups["key"].Value : null;
@@ -73,21 +91,38 @@ public sealed partial class LicenseManagementService
 
             if (key is not null && DateTime.TryParseExact(field.Groups["date"].Value, "dd/MM/yyyy",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry))
-                yield return (key, expiry);
+                yield return (key, expiry, version, module);
 
-            key = null;
+            key = version = module = null;
         }
     }
 
     public ClientLicenseSummary Summarize(ClientRecord client, IReadOnlyList<ParsedLicenseMessage> messages, DateTime today,
-        int warningDays, IEnumerable<string>? unusedKeys = null)
+        int warningDays, IEnumerable<string>? unusedKeys = null, IEnumerable<PlannerLicense>? registered = null)
     {
-        var unused = unusedKeys?.ToHashSet(StringComparer.Ordinal);
-        var licenses = messages.Where(message => string.IsNullOrWhiteSpace(message.Error))
-            .SelectMany(message => message.Licenses.Select(license =>
-                new BiblideoLicenseDetail(license, message.FullPath, unused?.Contains(license.KeyId) == true)))
-            .GroupBy(detail => detail.License.KeyId, StringComparer.Ordinal)
-            .Select(group => group.MaxBy(detail => detail.License.ExpiryDate)!)
+        var unused = unusedKeys?.ToHashSet(StringComparer.Ordinal) ?? [];
+        string UsageKey(ArchivedBiblideoLicense license) => unused.Contains(license.KeyId)
+            ? license.KeyId : license.LegacyKeyId is { } legacy && unused.Contains(legacy) ? legacy : license.KeyId;
+        var planner = (registered ?? []).ToLookup(row => row.Row.KeyId);
+        bool IsCovered(ArchivedBiblideoLicense license) => planner[license.KeyId].Any(row =>
+            PlannerWorkflow.Matches(row, license) || (row.MailModule.Length == 0 || string.IsNullOrEmpty(license.Module))
+                && (string.IsNullOrEmpty(license.Version) || string.Equals(row.Row.Version, license.Version, StringComparison.OrdinalIgnoreCase)));
+        var mailDetails = messages.Where(message => string.IsNullOrWhiteSpace(message.Error))
+            .SelectMany(message => message.Licenses.Where(license => !IsCovered(license)).Select(license =>
+            {
+                var usageId = UsageKey(license);
+                return new BiblideoLicenseDetail(license, message.FullPath, unused.Contains(usageId), UsageKeyId: usageId);
+            }));
+        var legacyDetails = mailDetails.GroupBy(detail => detail.License.KeyId).SelectMany(LatestLegacyRights);
+        var registeredDetails = planner.SelectMany(group => group).Select(row =>
+        {
+            var license = new ArchivedBiblideoLicense(row.Row.KeyId, string.Empty, row.ConfirmedUntil.ToDateTime(TimeOnly.MinValue),
+                row.Row.Version, row.MailModule, KeyFingerprint(row.Row.Key, normalizeMachine: false));
+            var usageId = UsageKey(license);
+            return new BiblideoLicenseDetail(license, string.Empty, unused.Contains(usageId), row.Row.Key, row.Row.Module,
+                row.Row.ContactEmail, usageId);
+        });
+        var licenses = legacyDetails.Concat(registeredDetails)
             .OrderBy(detail => detail.IsUnused)
             .ThenBy(detail => detail.License.ExpiryDate)
             .ThenBy(detail => detail.License.KeyId, StringComparer.Ordinal)
@@ -121,6 +156,15 @@ public sealed partial class LicenseManagementService
             State = state,
             DaysRemaining = days
         };
+    }
+
+    private static IEnumerable<BiblideoLicenseDetail> LatestLegacyRights(IEnumerable<BiblideoLicenseDetail> source)
+    {
+        var known = source.Where(detail => !string.IsNullOrEmpty(detail.License.Module))
+            .GroupBy(detail => (detail.License.Version?.ToUpperInvariant(), detail.License.Module?.ToUpperInvariant())).ToArray();
+        return known.Length <= 1
+            ? [source.MaxBy(detail => detail.License.ExpiryDate)!]
+            : known.Select(group => group.MaxBy(detail => detail.License.ExpiryDate)!);
     }
 
     public LicenseMoveResult MoveVerified(string sourcePath, string clientFolder)
@@ -181,6 +225,6 @@ public sealed partial class LicenseManagementService
     [GeneratedRegex(@"\bdate\s*=\s*(?<date>\d{2}/\d{2}/\d{4})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExpiryDateRegex();
 
-    [GeneratedRegex(@"\bkey[^\S\r\n]*=[^\S\r\n]*[""']?(?<key>[^\s,;<>""']*)|\bdate[^\S\r\n]*=[^\S\r\n]*[""']?(?:(?<date>\d{2}/\d{2}/\d{4})\b|[^\s,;<>""']*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bkey[^\S\r\n]*=[^\S\r\n]*[""']?(?<key>[^\s,;<>""']*)|\bdate[^\S\r\n]*=[^\S\r\n]*[""']?(?:(?<date>\d{2}/\d{2}/\d{4})\b|[^\s,;<>""']*)|\bversion[^\S\r\n]*=[^\S\r\n]*[""']?(?<version>[^\s,;<>""']+)|\bmodule[^\S\r\n]*=[^\S\r\n]*[""']?(?<module>[^,;<>""'\r\n]+?)(?=\s+\w+\s*=|[,;<>""'\r\n]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LicenseFieldRegex();
 }

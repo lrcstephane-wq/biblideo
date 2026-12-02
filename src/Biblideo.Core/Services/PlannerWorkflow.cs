@@ -1,0 +1,106 @@
+using Biblideo.Core.Models;
+
+namespace Biblideo.Core.Services;
+
+public static class PlannerWorkflow
+{
+    public static PlannerLicenseRow[] ReviewRows(IEnumerable<PlannerLicenseRow> rows) =>
+        rows.Distinct().GroupBy(row => row with { ExpirationDate = string.Empty })
+            .SelectMany(group => group.Any(row => !PlannerCsv.TryDate(row.ExpirationDate, out _))
+                ? group
+                : group.OrderByDescending(row => PlannerCsv.TryDate(row.ExpirationDate, out var date) ? date : default).Take(1))
+            .ToArray();
+
+    public static PlannerLicense[] Merge(PlannerRegister register, IReadOnlyList<PlannerLicense> approved)
+    {
+        if (approved.Count == 0 || approved.Any(row => row.ClientId == Guid.Empty || PlannerCsv.Validate(row.Row) != null)
+            || approved.Select(row => row.Row.Identity).Distinct().Count() != approved.Count)
+            throw new InvalidOperationException("Vérifie les champs et sélectionne une seule ligne par clé, produit, version et module.");
+
+        var merged = register.Licenses.ToDictionary(row => row.Row.Identity);
+        var pending = Pending(register);
+        foreach (var row in approved)
+        {
+            var identity = row.Row.Identity;
+            if (merged.TryGetValue(identity, out var existing))
+            {
+                if (existing.ClientId != row.ClientId)
+                    throw new InvalidOperationException("Une licence existe déjà pour une autre fiche client.");
+                if (pending.ContainsKey(identity) && (row.ConfirmedUntil != existing.ConfirmedUntil
+                    || (existing.Row with { ExpirationDate = row.Row.ExpirationDate }) != row.Row))
+                    throw new InvalidOperationException("Annule ou termine le renouvellement en cours avant de modifier ses données d’export.");
+                merged[identity] = row with { ConfirmedUntil = existing.ConfirmedUntil > row.ConfirmedUntil ? existing.ConfirmedUntil : row.ConfirmedUntil };
+            }
+            else merged.Add(identity, row);
+        }
+
+        if (merged.Values.GroupBy(row => row.Row.CompanyReference, StringComparer.OrdinalIgnoreCase)
+            .Any(group => group.Select(row => row.ClientId).Distinct().Skip(1).Any()))
+            throw new InvalidOperationException("Une référence société Planner doit rester rattachée à une seule fiche client.");
+
+        if (merged.Values.Where(row => row.MailModule.Length > 0)
+            .GroupBy(row => (row.Row.KeyId, row.Row.Version.ToUpperInvariant(), row.MailModule.ToUpperInvariant()))
+            .Any(group => group.Skip(1).Any()))
+            throw new InvalidOperationException("Le même module de mail a été attribué à plusieurs droits pour une même clé et version.");
+
+        return merged.Values.ToArray();
+    }
+
+    public static Dictionary<string, DateOnly> Pending(PlannerRegister register)
+    {
+        var dates = register.Licenses.ToDictionary(row => row.Row.Identity, row => row.ConfirmedUntil);
+        return register.Batches.Where(batch => !batch.Cancelled).SelectMany(batch => batch.Lines)
+            .Where(line => dates.TryGetValue(line.Identity, out var expiry) && expiry < line.RequestedUntil)
+            .GroupBy(line => line.Identity).ToDictionary(group => group.Key, group => group.Max(line => line.RequestedUntil));
+    }
+
+    public static PlannerLicense[] Due(PlannerRegister register, DateOnly cutoff, IReadOnlySet<Guid> clients, ILookup<Guid, string> unused)
+    {
+        var pending = Pending(register);
+        return register.Licenses.Where(license => license.ConfirmedUntil <= cutoff && clients.Contains(license.ClientId)
+            && !pending.ContainsKey(license.Row.Identity) && !unused[license.ClientId].Contains(license.Row.KeyId)
+            && !unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(license.Row.Key, normalizeMachine: false)))
+            .OrderBy(license => license.ConfirmedUntil).ThenBy(license => license.Row.CompanyName).ToArray();
+    }
+
+    public static PlannerLicense[] Confirm(PlannerRegister register, IReadOnlyList<PlannerReceipt> receipts)
+    {
+        var confirmed = register.Licenses.ToDictionary(row => row.Row.Identity);
+        var candidates = register.Licenses.ToLookup(row => row.Row.KeyId);
+        foreach (var receipt in receipts.Where(receipt => string.IsNullOrWhiteSpace(receipt.Message.Error)))
+        {
+            var recipients = receipt.Message.Recipients.Select(LicenseManagementService.NormalizeEmail).ToHashSet();
+            foreach (var item in receipt.Message.Licenses)
+            {
+                var matching = candidates[item.KeyId].Where(row => Matches(row, item)
+                    && recipients.Contains(LicenseManagementService.NormalizeEmail(row.Row.ContactEmail))
+                    && (receipt.ClientId is null || receipt.ClientId == row.ClientId)).ToArray();
+                if (matching.Length != 1) continue;
+                var row = confirmed[matching[0].Row.Identity];
+                var date = DateOnly.FromDateTime(item.ExpiryDate);
+                if (date > row.ConfirmedUntil) confirmed[row.Row.Identity] = row with { ConfirmedUntil = date };
+            }
+        }
+        return confirmed.Values.ToArray();
+    }
+
+    public static PlannerLicense[] MatchReceipt(PlannerRegister register, ParsedLicenseMessage message)
+    {
+        if (message.Licenses.Count == 0 || !string.IsNullOrWhiteSpace(message.Error)) return [];
+        var recipients = message.Recipients.Select(LicenseManagementService.NormalizeEmail).ToHashSet();
+        var result = new List<PlannerLicense>();
+        foreach (var item in message.Licenses)
+        {
+            var candidates = register.Licenses.Where(row => Matches(row, item)
+                && recipients.Contains(LicenseManagementService.NormalizeEmail(row.Row.ContactEmail))).Take(2).ToArray();
+            if (candidates.Length != 1) return [];
+            result.Add(candidates[0]);
+        }
+        return result.Distinct().ToArray();
+    }
+
+    public static bool Matches(PlannerLicense row, ArchivedBiblideoLicense item) =>
+        row.Row.KeyId == item.KeyId && row.MailModule.Length > 0
+        && string.Equals(row.MailModule, item.Module, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(row.Row.Version, item.Version, StringComparison.OrdinalIgnoreCase);
+}

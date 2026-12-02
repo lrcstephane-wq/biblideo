@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using Biblideo.Core.Services;
+using Biblideo.Core.Models;
 
 namespace Biblideo.App.Services;
 
@@ -14,6 +15,80 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
     private string Folder => Path.Combine(root, DirectoryName);
     private string RegistryPath => Path.Combine(Folder, RegistryName);
     private string BiblideoUsagePath => Path.Combine(Folder, "suivi-licences-biblideo.json");
+
+    private string PlannerPath => Path.Combine(Folder, "licences-biblideo-planner.json");
+
+    public async Task<PlannerRegister> ReadPlannerAsync()
+    {
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("La racine du registre Nexus est inaccessible.");
+        try
+        {
+            await using var source = new FileStream(PlannerPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var data = await JsonSerializer.DeserializeAsync<PlannerRegister>(source, JsonOptions);
+            return data is { Licenses: not null, Batches: not null, Audit: not null }
+                ? data : throw new InvalidDataException("Le registre Planner est illisible.");
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return PlannerRegister.Empty;
+        }
+    }
+
+    public Task ImportPlannerAsync(long revision, PlannerLicense[] approved) =>
+        MutateAsync(PlannerPath, ReadPlannerAsync, register =>
+        {
+            CheckPlannerRevision(register, revision);
+            var licenses = PlannerWorkflow.Merge(register, approved);
+            return RecordPlannerEvent(register with { Licenses = licenses }, "import", null, approved.Length);
+        });
+
+    public Task PreparePlannerBatchAsync(long revision, PlannerBatch batch, DateOnly cutoff, IReadOnlySet<Guid> clients) =>
+        MutateAsync(PlannerPath, ReadPlannerAsync, async register =>
+        {
+            CheckPlannerRevision(register, revision);
+            var unused = await ReadUnusedBiblideoKeysAsync();
+            var allowed = PlannerWorkflow.Due(register, cutoff, clients, unused).ToDictionary(row => row.Row.Identity);
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            if (batch.Lines.Length == 0 || batch.Lines.Select(row => row.Identity).Distinct().Count() != batch.Lines.Length
+                || batch.Lines.Any(line => !allowed.TryGetValue(line.Identity, out var current) || current != line.License
+                    || line.RequestedUntil <= today || line.RequestedUntil <= current.ConfirmedUntil))
+                throw new InvalidOperationException("Vérifie la sélection : chaque nouvelle échéance doit être future et prolonger le droit actuel.");
+            _ = PlannerCsv.Write(batch.Lines);
+            return RecordPlannerEvent(register with { Batches = [.. register.Batches, batch] }, "lot préparé", batch.Id, batch.Lines.Length);
+        });
+
+    public Task CancelPlannerBatchAsync(long revision, Guid id) =>
+        MutateAsync(PlannerPath, ReadPlannerAsync, register =>
+        {
+            CheckPlannerRevision(register, revision);
+            var batch = register.Batches.SingleOrDefault(item => item.Id == id && !item.Cancelled)
+                ?? throw new InvalidOperationException("Le lot n’est plus ouvert.");
+            return RecordPlannerEvent(register with
+            {
+                Batches = register.Batches.Select(item => item == batch ? item with { Cancelled = true } : item).ToArray()
+            }, "lot annulé", id, batch.Lines.Length);
+        });
+
+    public Task ConfirmPlannerAsync(PlannerReceipt[] receipts) =>
+        MutateAsync(PlannerPath, ReadPlannerAsync, register =>
+        {
+            var confirmed = PlannerWorkflow.Confirm(register, receipts);
+            var changes = confirmed.Zip(register.Licenses).Count(pair => pair.First != pair.Second);
+            return changes == 0 ? null
+                : RecordPlannerEvent(register with { Licenses = confirmed }, "retour mail", null, changes);
+        });
+
+    private static void CheckPlannerRevision(PlannerRegister register, long revision)
+    {
+        if (register.Revision != revision) throw new InvalidOperationException("Le registre a changé. Actualise avant de recommencer.");
+    }
+
+    private static PlannerRegister RecordPlannerEvent(PlannerRegister register, string action, Guid? batchId, int count) =>
+        register with
+        {
+            Revision = register.Revision + 1,
+            Audit = [.. register.Audit, new PlannerAudit(DateTimeOffset.Now, Environment.UserName, action, batchId, count)]
+        };
 
     public async Task<ILookup<Guid, string>> ReadUnusedBiblideoKeysAsync() => (await ReadBiblideoUsageAsync())
         .GroupBy(entry => (entry.ClientId, entry.KeyId))
@@ -151,7 +226,10 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
             } : null,
             current => { if (current.SchemaVersion == 1) PreserveLegacyFile(); });
 
-    private async Task MutateAsync<T>(string path, Func<Task<T>> read, Func<T, T?> change, Action<T>? beforeReplace = null)
+    private Task MutateAsync<T>(string path, Func<Task<T>> read, Func<T, T?> change, Action<T>? beforeReplace = null)
+        where T : class => MutateAsync(path, read, current => Task.FromResult(change(current)), beforeReplace);
+
+    private async Task MutateAsync<T>(string path, Func<Task<T>> read, Func<T, Task<T?>> change, Action<T>? beforeReplace = null)
         where T : class
     {
         if (readOnly) throw new InvalidOperationException("La copie cloud s’ouvre en lecture seule.");
@@ -160,7 +238,7 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
 
         await using var lease = await AcquireAsync();
         var current = await read();
-        var next = change(current);
+        var next = await change(current);
         if (next is null) return;
         var temp = Path.Combine(Folder, $"arrivage-{Guid.NewGuid():N}.tmp");
         try

@@ -548,6 +548,64 @@ try
         "La validité des clés et leurs alertes restent indépendantes de l’abonnement aux mises à jour.");
     Check(licenseService.Summarize(licenseClient, [], referenceDate, 10).ValidLicenseCount == 0,
         "Un client sans archive doit afficher zéro licence valide.");
+    var machine = new PlannerLicenseRow("Protection bibliothèque - Idéo", "xx", "Administrateur", "Société ; «A»",
+        "REF-A", "", "Contact", "", "licence@example.invalid", "0x0ab12", "", "12/07/2026");
+    var userModule = machine with { Module = "Utilisateur" };
+    var otherClientRow = machine with { CompanyName = "Fiche B", CompanyReference = "REF-B", MachineKey = "", UserKey = "User-B" };
+    var baseline = new DateOnly(2026, 12, 7);
+    var desired = DateOnly.FromDateTime(DateTime.Today).AddYears(2);
+    var adminRight = new PlannerLicense(licenseClient.MetadataId, machine, baseline, "2");
+    var userRight = new PlannerLicense(licenseClient.MetadataId, userModule, baseline, "1");
+    var otherRight = new PlannerLicense(emptyClient.MetadataId, otherClientRow, baseline, "2");
+    var rightsForPlanner = new[] { adminRight, userRight, otherRight };
+    var csvBytes = PlannerCsv.Write([new(adminRight, baseline), new(userRight, baseline), new(otherRight, baseline)]);
+    var csvRows = PlannerCsv.Read(csvBytes);
+    Check(Enumerable.SequenceEqual(csvRows, rightsForPlanner.Select(right => right.Row))
+          && csvBytes.Contains((byte)0xE9) && PlannerCsv.TryDate("12/07/2026", out var plannerDate) && plannerDate == baseline,
+        "Le CSV Planner doit préserver les accents Windows-1252, les points-virgules cités et les dates américaines.");
+    var priorRow = machine with { ExpirationDate = "11/30/2026" };
+    var previewRows = PlannerWorkflow.ReviewRows([priorRow, machine, machine, userModule]);
+    Check(previewRows.Length == 2 && previewRows.All(row => row.ExpirationDate == "12/07/2026"),
+        "L’import doit regrouper les dates répétées d’un même droit sans fusionner les modules.");
+
+    var plannerRoot = Path.Combine(testRoot, "planner-tests");
+    Directory.CreateDirectory(plannerRoot);
+    var plannerStorage = new NexusFileRegistry(plannerRoot, readOnly: false);
+    await plannerStorage.ImportPlannerAsync(0, rightsForPlanner);
+    var plannerRegister = await plannerStorage.ReadPlannerAsync();
+    var ids = new HashSet<Guid> { licenseClient.MetadataId, emptyClient.MetadataId };
+    var unusedPlannerKeys = new[] { otherRight }.ToLookup(license => license.ClientId, license => license.Row.KeyId);
+    Check(PlannerWorkflow.Due(plannerRegister, baseline, ids, unusedPlannerKeys).Length == 2,
+        "Les clés inutilisées et les fiches sans licence ne doivent jamais remplir le lot proposé.");
+    var plannerBatch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.UtcNow, "Test", [new(adminRight, desired), new(userRight, desired)]);
+    await plannerStorage.PreparePlannerBatchAsync(plannerRegister.Revision, plannerBatch, baseline, ids);
+    var beforeMail = await plannerStorage.ReadPlannerAsync();
+    Check(beforeMail.Licenses.All(right => right.ConfirmedUntil == baseline) && PlannerWorkflow.Pending(beforeMail).Count == 2,
+        "Préparer un lot doit enregistrer les demandes en attente sans changer les échéances confirmées.");
+    var returned = ArchivedMail("planner.msg", $"version=xx, module=2, key=0X0AB12, date={desired:dd/MM/yyyy}");
+    var correctOwner = PlannerWorkflow.MatchReceipt(beforeMail, returned);
+    Check(correctOwner.Length == 1 && correctOwner[0].Row.Identity == adminRight.Row.Identity,
+        "Une adresse commune doit rester désambiguïsée par la clé et le module.");
+    await plannerStorage.ConfirmPlannerAsync([new(emptyClient.MetadataId, returned)]);
+    var wrongOwner = await plannerStorage.ReadPlannerAsync();
+    Check(wrongOwner.Revision == beforeMail.Revision, "Un mail classé pour un autre client ne confirme aucun droit.");
+    await plannerStorage.ConfirmPlannerAsync([new(null, returned)]);
+    var afterMail = await plannerStorage.ReadPlannerAsync();
+    Check(afterMail.Licenses.Single(right => right.Row.Identity == adminRight.Row.Identity).ConfirmedUntil == desired
+          && afterMail.Licenses.Single(right => right.Row.Identity == userRight.Row.Identity).ConfirmedUntil == baseline
+          && PlannerWorkflow.Pending(afterMail).Count == 1,
+        "Un retour Administrateur doit confirmer seulement son module et laisser le retour Utilisateur en attente.");
+    var registeredSummary = licenseService.Summarize(licenseClient, [returned], referenceDate, 10,
+        registered: afterMail.Licenses.Where(right => right.ClientId == licenseClient.MetadataId));
+    Check(registeredSummary.Licenses.Count == 2 && registeredSummary.ExpiryDate == baseline.ToDateTime(TimeOnly.MinValue),
+        "Le suivi doit afficher les deux modules et retenir leur échéance la plus proche.");
+    Check(!licenseService.Summarize(licenseClient, [], referenceDate, 10).NeedsAttention,
+        "Un client qui n’a pas basculé sur les licences ne doit pas créer d’alerte.");
+    await plannerStorage.CancelPlannerBatchAsync(afterMail.Revision, plannerBatch.Id);
+    var cancelled = await plannerStorage.ReadPlannerAsync();
+    Check(cancelled.Batches.Single().Cancelled && PlannerWorkflow.Pending(cancelled).Count == 0
+          && cancelled.Audit.Length == 4, "Annuler l’attente conserve le lot et le journal sans retirer un droit confirmé.");
+
     File.WriteAllText(incoming.FullPath, "contenu msg de test");
     var licenseDestination = Path.Combine(restoredPath, "01_Licence_Biblideo");
     var move = licenseService.MoveVerified(incoming.FullPath, licenseDestination);

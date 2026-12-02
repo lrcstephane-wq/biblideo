@@ -95,8 +95,18 @@ public partial class ClientsView : UserControl
                 : [];
             var usage = await NexusRegistryClient.LoadBiblideoUsageAsync();
             var messages = await _licenseCatalogService.ReadAsync(paths, _appSettings.GetEffectiveLicenseIndexPath(), updateIndex: usage.CanEdit);
+            PlannerLicense[] registered = [];
+            try
+            {
+                var planner = await NexusRegistryClient.ReadPlannerAsync();
+                registered = planner.Licenses.Where(license => license.ClientId == client.MetadataId).ToArray();
+            }
+            catch (Exception exception)
+            {
+                usage = usage with { Notice = $"Registre Planner indisponible · {exception.Message}" };
+            }
             var summary = _licenseManagementService.Summarize(client, messages, DateTime.Today,
-                _appSettings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId]);
+                _appSettings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId], registered);
             if (!IsCurrentClient(client)) return;
 
             var row = new ClientLicenseRowViewModel(summary);

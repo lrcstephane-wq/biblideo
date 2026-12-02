@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using Biblideo.Core.Models;
+using Biblideo.Core.Services;
 
 namespace Biblideo.App.Services;
 
@@ -58,6 +59,40 @@ internal static class NexusRegistryClient
             throw new InvalidOperationException("La fiche client a changé. Actualise les clients puis réessaie.");
         await registry.SetBiblideoUsageAsync(clientId, keyId, isUnused);
     }
+
+    public static async Task<PlannerRegister> ReadPlannerAsync()
+    {
+        var location = Location;
+        return location.ActiveRoot is null ? PlannerRegister.Empty : await Open().ReadPlannerAsync();
+    }
+
+    public static async Task<PlannerRegister> ReconcilePlannerAsync(PlannerReceipt[] receipts, bool canEdit)
+    {
+        var register = await ReadPlannerAsync();
+        if (!canEdit || receipts.Length == 0 || register.Licenses.Length == 0
+            || PlannerWorkflow.Confirm(register, receipts).SequenceEqual(register.Licenses))
+            return register;
+        var registry = Open();
+        await registry.ConfirmPlannerAsync(receipts);
+        return await registry.ReadPlannerAsync();
+    }
+
+    public static async Task ImportPlannerAsync(ClientModuleContext context, long revision, PlannerLicense[] approved)
+    {
+        var clients = await BiblideoClientDirectory.ReadAsync(context);
+        var ids = clients.Select(client => client.Id).ToHashSet();
+        if (approved.Any(row => !ids.Contains(row.ClientId)))
+            throw new InvalidOperationException("Une fiche client sélectionnée a changé. Actualise les clients.");
+        await Open().ImportPlannerAsync(revision, approved);
+    }
+
+    public static async Task PreparePlannerBatchAsync(ClientModuleContext context, long revision, PlannerBatch batch, DateOnly cutoff)
+    {
+        var clients = await BiblideoClientDirectory.ReadAsync(context);
+        await Open().PreparePlannerBatchAsync(revision, batch, cutoff, clients.Select(client => client.Id).ToHashSet());
+    }
+
+    public static Task CancelPlannerBatchAsync(long revision, Guid id) => Open().CancelPlannerBatchAsync(revision, id);
 
     public static Task<NexusAtlasRight[]> LoadAtlasAsync() => Open().ReadAtlasAsync();
     public static Task<NexusAtlasEvent[]> LoadAtlasHistoryAsync(string id) => Open().ReadHistoryAsync(id);

@@ -20,7 +20,7 @@ public sealed class LicenseCatalogService
         foreach (var path in distinctPaths)
         {
             var info = new FileInfo(path);
-            if (cachedByPath.TryGetValue(path, out var cached) && cached.Licenses is not null && string.IsNullOrWhiteSpace(cached.Error) && cached.Length == info.Length && cached.LastWriteUtcTicks == info.LastWriteTimeUtc.Ticks)
+            if (cachedByPath.TryGetValue(path, out var cached) && index.SchemaVersion >= 2 && cached.Licenses is not null && string.IsNullOrWhiteSpace(cached.Error) && cached.Length == info.Length && cached.LastWriteUtcTicks == info.LastWriteTimeUtc.Ticks)
             {
                 results.Add(ToMessage(cached));
             }
@@ -49,10 +49,12 @@ public sealed class LicenseCatalogService
             }).ToArray();
             var requestedPaths = distinctPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             index.Entries = index.Entries
-                .Where(entry => !requestedPaths.Contains(entry.FullPath) && File.Exists(entry.FullPath))
+                .Where(entry => !requestedPaths.Contains(entry.FullPath) && File.Exists(entry.FullPath)
+                    && (index.SchemaVersion >= 2 || entry.Licenses?.Count == 0))
                 .Concat(refreshedEntries)
                 .DistinctBy(entry => entry.FullPath, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            index.SchemaVersion = 2;
             await SaveAsync(indexPath, index, cancellationToken);
         }
         return results.OrderBy(message => message.FileName, StringComparer.CurrentCultureIgnoreCase).ToArray();

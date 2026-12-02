@@ -17,6 +17,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,8,0">
                                     <TextBlock Text="{Binding KeyText}" FontFamily="Consolas" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding Context}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding DateLabel}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusBrush}" FontSize="11" Margin="0,3,0,0"/>
                                 </StackPanel>

@@ -30,9 +30,11 @@ public sealed class ParsedLicenseMessage
     public IReadOnlyList<ArchivedBiblideoLicense> Licenses { get; init; } = [];
 }
 
-public sealed record ArchivedBiblideoLicense(string KeyId, string KeyLabel, DateTime ExpiryDate);
+public sealed record ArchivedBiblideoLicense(string KeyId, string KeyLabel, DateTime ExpiryDate,
+    string? Version = null, string? Module = null, string? LegacyKeyId = null);
 
-public sealed record BiblideoLicenseDetail(ArchivedBiblideoLicense License, string SourcePath, bool IsUnused);
+public sealed record BiblideoLicenseDetail(ArchivedBiblideoLicense License, string SourcePath, bool IsUnused,
+    string? Key = null, string? ModuleLabel = null, string? ContactEmail = null, string? UsageKeyId = null);
 
 public sealed class LicenseInboxItem
 {
@@ -51,7 +53,7 @@ public sealed class ClientLicenseSummary
     public int ValidLicenseCount { get; init; }
     public IReadOnlyList<BiblideoLicenseDetail> Licenses { get; init; } = [];
     public bool HasUpcomingRenewal { get; init; }
-    public bool NeedsAttention => UnreadableCount > 0 || State is ClientLicenseState.Expired or ClientLicenseState.Missing or ClientLicenseState.Unreadable;
+    public bool NeedsAttention => UnreadableCount > 0 || State is ClientLicenseState.Expired or ClientLicenseState.Unreadable;
     public int UnreadableCount { get; init; }
     public required ClientLicenseState State { get; init; }
     public int? DaysRemaining { get; init; }

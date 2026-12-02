@@ -22,7 +22,7 @@ public sealed class ClientLicenseRowViewModel
     {
         null when Summary.State == ClientLicenseState.Unused => "Aucune échéance suivie",
         null when Summary.State == ClientLicenseState.OffSubscription => "Aucune clé suivie",
-        null => Summary.State == ClientLicenseState.Missing ? "Pas de licence" : "À vérifier",
+        null => Summary.State == ClientLicenseState.Missing ? "Import possible à tout moment" : "À vérifier",
         < 0 => $"Expirée depuis {-Summary.DaysRemaining.Value} j",
         0 => "Expire aujourd’hui",
         _ => $"{Summary.DaysRemaining} jours restants"
@@ -32,7 +32,7 @@ public sealed class ClientLicenseRowViewModel
         ClientLicenseState.Valid => "Valide",
         ClientLicenseState.RenewSoon => "À renouveler",
         ClientLicenseState.Expired => "Expirée",
-        ClientLicenseState.Missing => "Pas de licence",
+        ClientLicenseState.Missing => "Sans licence rattachée",
         ClientLicenseState.OffSubscription => "Hors mise à jour",
         ClientLicenseState.Unused => "Clés inutilisées",
         _ => "À vérifier"

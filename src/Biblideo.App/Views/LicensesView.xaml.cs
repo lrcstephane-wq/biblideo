@@ -29,6 +29,7 @@ public partial class LicensesView : UserControl
     private ClientLicenseRowViewModel? _selectedTrackingRow;
     private bool _loading;
     private NexusBiblideoUsage? _biblideoUsage;
+    private IReadOnlyDictionary<Guid, ParsedLicenseMessage[]> _plannerArchives = new Dictionary<Guid, ParsedLicenseMessage[]>();
 
     public LicensesView(AppSettings settings, ClientModuleContext clientSettings)
     {
@@ -77,11 +78,26 @@ public partial class LicensesView : UserControl
             var messages = await _catalogService.ReadAsync(allPaths, _settings.GetEffectiveLicenseIndexPath(), updateIndex: usage.CanEdit);
             var byPath = messages.ToDictionary(message => message.FullPath, StringComparer.OrdinalIgnoreCase);
 
+            _plannerArchives = clientPathOwners.Where(pair => byPath.ContainsKey(pair.Key))
+                .GroupBy(pair => pair.Value.MetadataId, pair => byPath[pair.Key])
+                .ToDictionary(group => group.Key, group => group.ToArray());
+            var receipts = messages.Select(message => new PlannerReceipt(clientPathOwners.TryGetValue(message.FullPath, out var owner)
+                ? owner.MetadataId : null, message)).ToArray();
+            PlannerRegister planner;
+            string? plannerError = null;
+            try { planner = await NexusRegistryClient.ReconcilePlannerAsync(receipts, usage.CanEdit); }
+            catch (Exception error)
+            {
+                planner = PlannerRegister.Empty;
+                plannerError = error.Message;
+            }
+            var plannerByClient = planner.Licenses.ToLookup(license => license.ClientId);
+
             _allInboxRows.Clear();
             foreach (var path in inboxPaths)
             {
                 var message = byPath.GetValueOrDefault(path) ?? new ParsedLicenseMessage { FullPath = path, FileName = Path.GetFileName(path), Error = "Mail non analysé" };
-                var row = new LicenseInboxRowViewModel(_licenseService.Match(message, _clients));
+                var row = new LicenseInboxRowViewModel(MatchInbox(planner, message));
                 row.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(LicenseInboxRowViewModel.IsSelected)) UpdateDispatchSummary(); };
                 _allInboxRows.Add(row);
             }
@@ -89,19 +105,16 @@ public partial class LicensesView : UserControl
             _allTrackingRows.Clear();
             foreach (var client in _clients.OrderBy(client => client.DisplayName, StringComparer.CurrentCultureIgnoreCase))
             {
-                var clientMessages = clientPathOwners.Where(pair => pair.Value.MetadataId == client.MetadataId)
-                    .Select(pair => byPath.GetValueOrDefault(pair.Key))
-                    .Where(message => message is not null)
-                    .Cast<ParsedLicenseMessage>()
-                    .ToArray();
+                var clientMessages = _plannerArchives.GetValueOrDefault(client.MetadataId) ?? [];
                 var summary = _licenseService.Summarize(client, clientMessages, DateTime.Today,
-                    _settings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId]);
+                    _settings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId], plannerByClient[client.MetadataId]);
                 _allTrackingRows.Add(new ClientLicenseRowViewModel(summary));
             }
 
             RefreshInbox();
             RefreshTracking();
             UpdateSummary();
+            if (plannerError is not null) ScanSummaryText.Text += $" · Registre Planner : {plannerError}";
         }
         catch (Exception exception)
         {
@@ -306,6 +319,34 @@ public partial class LicensesView : UserControl
         if (!persist) return;
         _uiPreferences.LicenseTrackingUseCardView = useCards;
         _uiPreferencesService.Save(_uiPreferences);
+    }
+
+    private LicenseInboxItem MatchInbox(PlannerRegister planner, ParsedLicenseMessage message)
+    {
+        var plannerMatches = PlannerWorkflow.MatchReceipt(planner, message);
+        var clientIds = plannerMatches.Select(license => license.ClientId).Distinct().ToArray();
+        if (clientIds.Length == 1 && _clients.FirstOrDefault(client => client.MetadataId == clientIds[0]) is { } client)
+            return new LicenseInboxItem
+            {
+                Message = message, MatchStatus = LicenseMatchStatus.Matched, MatchedClient = client,
+                CandidateClients = [client], MatchedAddress = plannerMatches[0].Row.ContactEmail
+            };
+        if (clientIds.Length > 0)
+            return new LicenseInboxItem { Message = message, MatchStatus = LicenseMatchStatus.Ambiguous,
+                CandidateClients = _clients.Where(client => clientIds.Contains(client.MetadataId)).ToArray() };
+        var referencedIds = planner.Licenses.Where(license => message.Licenses.Any(item => item.KeyId == license.Row.KeyId))
+            .Select(license => license.ClientId).ToHashSet();
+        if (referencedIds.Count > 0)
+            return new LicenseInboxItem { Message = message, MatchStatus = LicenseMatchStatus.Ambiguous,
+                CandidateClients = _clients.Where(client => referencedIds.Contains(client.MetadataId)).ToArray() };
+        return _licenseService.Match(message, _clients);
+    }
+
+    private async void ManagePlanner_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new PlannerLicensesWindow(_clientSettings, _plannerArchives) { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+        await LoadAsync();
     }
 
     private void OpenPlanner_Click(object sender, RoutedEventArgs e)
