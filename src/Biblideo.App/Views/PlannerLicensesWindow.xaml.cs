@@ -239,7 +239,7 @@ public partial class PlannerLicensesWindow : Window
     private void RefreshBatches()
     {
         var actual = _register.Licenses.ToDictionary(row => row.Row.Identity, row => row.ConfirmedUntil);
-        BatchGrid.ItemsSource = _register.Batches.Reverse().Select(batch =>
+        BatchGrid.ItemsSource = Enumerable.Reverse(_register.Batches).Select(batch =>
         {
             var lines = batch.Lines.Select(line => new BatchLine(line, actual.GetValueOrDefault(line.Identity, line.License.ConfirmedUntil))).ToArray();
             return new BatchView(batch, lines);
