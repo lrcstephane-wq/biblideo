@@ -17,6 +17,7 @@ public partial class BiblideoLicenseDetails : UserControl
     private int _displayVersion;
 
     private LicenseRenewalFrequency _shownFrequency;
+    private static readonly IReadOnlyDictionary<string, DateOnly> NoPending = new Dictionary<string, DateOnly>();
     private static readonly FrequencyOption[] Frequencies = Enum.GetValues<LicenseRenewalFrequency>()
         .Select(value => new FrequencyOption(value, PlannerWorkflow.FrequencyLabel(value))).ToArray();
 
@@ -39,7 +40,7 @@ public partial class BiblideoLicenseDetails : UserControl
         NoticeText.Text = string.Empty;
     }
 
-    internal void Show(ClientLicenseSummary summary, NexusBiblideoUsage usage)
+    internal void Show(ClientLicenseSummary summary, NexusBiblideoUsage usage, IReadOnlyDictionary<string, DateOnly>? pending = null)
     {
         var version = ++_displayVersion;
         _client = summary.Client;
@@ -54,12 +55,12 @@ public partial class BiblideoLicenseDetails : UserControl
         if (summary.UnreadableCount > 0) notices.Add($"{summary.UnreadableCount} mail(s) sans clé ou échéance lisible.");
         if (usage.Notice is not null) notices.Add(usage.Notice);
         NoticeText.Text = string.Join("\n", notices);
-        DisplayRows(summary.Licenses, usage.CanEdit, "Lecture de la clé…");
+        DisplayRows(summary.Licenses, usage.CanEdit, "Lecture de la clé…", pending ?? NoPending);
         if (summary.Licenses.Any(detail => detail.Key is null))
-            _ = LoadKeysAsync(summary.Licenses, usage.CanEdit, version);
+            _ = LoadKeysAsync(summary.Licenses, usage.CanEdit, version, pending ?? NoPending);
     }
 
-    private async Task LoadKeysAsync(IReadOnlyList<BiblideoLicenseDetail> details, bool canEdit, int version)
+    private async Task LoadKeysAsync(IReadOnlyList<BiblideoLicenseDetail> details, bool canEdit, int version, IReadOnlyDictionary<string, DateOnly> pending)
     {
         IReadOnlyDictionary<string, string>? keys = null;
         try
@@ -72,11 +73,11 @@ public partial class BiblideoLicenseDetails : UserControl
         }
 
         if (version == _displayVersion)
-            DisplayRows(details, canEdit, "Clé indisponible", keys);
+            DisplayRows(details, canEdit, "Clé indisponible", pending, keys);
     }
 
     private void DisplayRows(IReadOnlyList<BiblideoLicenseDetail> details, bool canEdit, string fallback,
-        IReadOnlyDictionary<string, string>? keys = null)
+        IReadOnlyDictionary<string, DateOnly> pending, IReadOnlyDictionary<string, string>? keys = null)
     {
         var today = DateTime.Today;
         KeysList.ItemsSource = details.Select(detail =>
@@ -85,8 +86,29 @@ public partial class BiblideoLicenseDetails : UserControl
             var status = detail.IsUnused ? "Inutilisée" : expired ? "Expirée" : "Valide";
             var brush = detail.IsUnused ? "MutedBrush" : expired ? "WarningBrush" : "SuccessBrush";
             var key = detail.Key ?? keys?.GetValueOrDefault(detail.License.KeyId);
+            var exportStatus = string.Empty;
+            var exportBrush = "MutedBrush";
+            if (!detail.IsUnused && PlannerWorkflow.IsRenewalWindow(DateOnly.FromDateTime(detail.License.ExpiryDate), DateOnly.FromDateTime(today)))
+            {
+                if (_client?.IsSubscribed != true) exportStatus = "CSV Planner · client hors abonnement";
+                else
+                {
+                    var blockers = PlannerWorkflow.ExportBlockers(detail.RenewalProfile, _shownFrequency, pending);
+                    exportStatus = blockers switch
+                    {
+                        PlannerExportBlocker.None => "CSV Planner · prête à exporter",
+                        PlannerExportBlocker.Pending => "CSV Planner · déjà dans un lot en attente",
+                        PlannerExportBlocker.Frequency => "CSV Planner · fréquence client à enregistrer",
+                        PlannerExportBlocker.PlannerData => "CSV Planner · données de la licence à compléter",
+                        _ => "CSV Planner · fréquence client et données de la licence à compléter"
+                    };
+                    exportBrush = PlannerWorkflow.NeedsExportSetup(blockers) ? "WarningBrush"
+                        : blockers == PlannerExportBlocker.None ? "SuccessBrush" : "MutedBrush";
+                }
+            }
+
             return new DetailRow(detail, key ?? fallback, $"Échéance · {detail.License.ExpiryDate:dd/MM/yyyy}",
-                status, (Brush)FindResource(brush), canEdit, key);
+                status, (Brush)FindResource(brush), canEdit, key, exportStatus, (Brush)FindResource(exportBrush));
         }).ToArray();
     }
 
@@ -162,8 +184,9 @@ public partial class BiblideoLicenseDetails : UserControl
     }
 
     private sealed record DetailRow(BiblideoLicenseDetail Detail, string KeyText, string DateLabel,
-        string StatusLabel, Brush StatusBrush, bool CanEdit, string? KeyValue)
+        string StatusLabel, Brush StatusBrush, bool CanEdit, string? KeyValue, string ExportStatus, Brush ExportBrush)
     {
+        public Visibility ExportStatusVisibility => ExportStatus.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         public string Context => string.Join(" · ", new[] { Detail.ModuleLabel ?? Detail.License.Module, Detail.ContactEmail }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
         public bool CanEditProfile => CanEdit && KeyValue is not null;

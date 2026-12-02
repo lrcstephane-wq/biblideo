@@ -97,11 +97,13 @@ public partial class ClientsView : UserControl
             var messages = await _licenseCatalogService.ReadAsync(paths, _appSettings.GetEffectiveLicenseIndexPath(), updateIndex: usage.CanEdit);
             PlannerLicense[] registered = [];
             var frequency = LicenseRenewalFrequency.Unspecified;
+            IReadOnlyDictionary<string, DateOnly>? pending = null;
             try
             {
                 var planner = await NexusRegistryClient.ReconcilePlannerAsync(
                     messages.Select(message => new PlannerReceipt(client.MetadataId, message)).ToArray(), usage.CanEdit);
                 frequency = planner.FrequencyFor(client.MetadataId);
+                pending = PlannerWorkflow.Pending(planner);
                 registered = planner.Licenses.Where(license => license.ClientId == client.MetadataId).ToArray();
             }
             catch (Exception exception)
@@ -115,7 +117,7 @@ public partial class ClientsView : UserControl
             var row = new ClientLicenseRowViewModel(summary);
             ClientLicenseExpiryText.Text = summary.ExpiryDate?.ToString("dd/MM/yyyy") ?? "—";
             ClientLicenseStateText.Text = summary.ExpiryDate.HasValue ? $"{row.StateDisplay} · {row.DaysDisplay}" : row.StateDisplay;
-            ClientBiblideoLicenses.Show(summary, usage);
+            ClientBiblideoLicenses.Show(summary, usage, pending);
         }
         catch (Exception exception)
         {

@@ -1,10 +1,31 @@
 using Biblideo.Core.Models;
+using Biblideo.Core.Services;
 
 namespace Biblideo.App.ViewModels;
 
 public sealed class ClientLicenseRowViewModel
 {
-    public ClientLicenseRowViewModel(ClientLicenseSummary summary) => Summary = summary;
+    private static readonly IReadOnlyDictionary<string, DateOnly> NoPending = new Dictionary<string, DateOnly>();
+
+    public ClientLicenseRowViewModel(ClientLicenseSummary summary, IReadOnlyDictionary<string, DateOnly>? pending = null)
+    {
+        Summary = summary;
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var eligible = Client.IsSubscribed ? summary.Licenses
+            .Where(detail => !detail.IsUnused && PlannerWorkflow.IsRenewalWindow(DateOnly.FromDateTime(detail.License.ExpiryDate), today))
+            .Select(detail => PlannerWorkflow.ExportBlockers(detail.RenewalProfile, summary.RenewalFrequency, pending ?? NoPending))
+            .ToArray() : [];
+        PlannerReady = eligible.Count(blockers => blockers == PlannerExportBlocker.None);
+        PlannerNeedsSetup = eligible.Count(PlannerWorkflow.NeedsExportSetup);
+        PlannerPending = eligible.Length - PlannerReady - PlannerNeedsSetup;
+    }
+
+    public int PlannerReady { get; }
+    public int PlannerNeedsSetup { get; }
+    public int PlannerPending { get; }
+    public string PlannerStatus => PlannerNeedsSetup > 0 ? $"CSV Planner · {PlannerNeedsSetup} à compléter"
+        : PlannerReady > 0 ? $"CSV Planner · {PlannerReady} prête(s)"
+        : PlannerPending > 0 ? "CSV Planner · en attente de confirmation" : string.Empty;
     public ClientLicenseSummary Summary { get; }
     public ClientRecord Client => Summary.Client;
     public string ClientName => Client.DisplayName;

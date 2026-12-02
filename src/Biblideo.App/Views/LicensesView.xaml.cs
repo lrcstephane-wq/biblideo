@@ -29,6 +29,7 @@ public partial class LicensesView : UserControl
     private ClientLicenseRowViewModel? _selectedTrackingRow;
     private bool _loading;
     private bool _readyForPlannerExport;
+    private IReadOnlyDictionary<string, DateOnly> _pendingExports = new Dictionary<string, DateOnly>();
     private NexusBiblideoUsage? _biblideoUsage;
     private IReadOnlyDictionary<Guid, ParsedLicenseMessage[]> _plannerArchives = new Dictionary<Guid, ParsedLicenseMessage[]>();
 
@@ -94,6 +95,7 @@ public partial class LicensesView : UserControl
                 plannerError = error.Message;
             }
             var plannerByClient = planner.Licenses.ToLookup(license => license.ClientId);
+            _pendingExports = PlannerWorkflow.Pending(planner);
 
             _allInboxRows.Clear();
             foreach (var path in inboxPaths)
@@ -110,7 +112,7 @@ public partial class LicensesView : UserControl
                 var clientMessages = _plannerArchives.GetValueOrDefault(client.MetadataId) ?? [];
                 var summary = _licenseService.Summarize(client, clientMessages, DateTime.Today,
                     _settings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId], plannerByClient[client.MetadataId], planner.FrequencyFor(client.MetadataId));
-                _allTrackingRows.Add(new ClientLicenseRowViewModel(summary));
+                _allTrackingRows.Add(new ClientLicenseRowViewModel(summary, _pendingExports));
             }
 
             RefreshInbox();
@@ -149,6 +151,7 @@ public partial class LicensesView : UserControl
             (state == "All" ||
              state == "Attention" && (row.Summary.NeedsAttention || row.Summary.HasUpcomingRenewal) ||
              state == "RenewSoon" && row.Summary.HasUpcomingRenewal ||
+             state == "PlannerSetup" && row.PlannerNeedsSetup > 0 ||
              state == "OffSubscription" && !row.Client.IsSubscribed ||
              row.Summary.State.ToString() == state));
         var selectedId = (TrackingList.SelectedItem as ClientLicenseRowViewModel)?.Client.MetadataId;
@@ -172,6 +175,9 @@ public partial class LicensesView : UserControl
         MatchedCountText.Text = matched.ToString("N0");
         UnmatchedCountText.Text = unidentified.ToString("N0");
         RenewCountText.Text = renew.ToString("N0");
+        var ready = _allTrackingRows.Sum(row => row.PlannerReady);
+        var setup = _allTrackingRows.Sum(row => row.PlannerNeedsSetup);
+        PlannerReadinessText.Text = $"CSV · {ready} prête(s) · {setup} à compléter";
         AttentionCountText.Text = attention.ToString("N0");
         ScanSummaryText.Text = $"{_allInboxRows.Count:N0} mail(s) en attente · {_clients.Count:N0} client(s) suivis";
     }
@@ -242,7 +248,7 @@ public partial class LicensesView : UserControl
         LicenseDetailDescription.Text = $"{row.MessageDisplay}. L’échéance affichée est la première des clés suivies, échues comprises.";
         if (_biblideoUsage is { } usage)
         {
-            TrackingBiblideoLicenses.Show(row.Summary, usage);
+            TrackingBiblideoLicenses.Show(row.Summary, usage, _pendingExports);
             TrackingBiblideoLicenses.Visibility = Visibility.Visible;
         }
         LicenseDetailAssignButton.Visibility = Visibility.Collapsed;
@@ -367,22 +373,33 @@ public partial class LicensesView : UserControl
             var today = DateOnly.FromDateTime(DateTime.Today);
             var lines = PlannerWorkflow.BuildRenewals(register, today, activeClients, usage.UnusedKeys);
             var pending = PlannerWorkflow.Pending(register);
-            var missing = _allTrackingRows.Where(row => activeClients.Contains(row.Client.MetadataId))
-                .SelectMany(row => row.Summary.Licenses)
-                .Count(detail => !detail.IsUnused && PlannerWorkflow.IsRenewalWindow(DateOnly.FromDateTime(detail.License.ExpiryDate), today)
-                    && (detail.RenewalProfile is null || !pending.ContainsKey(detail.RenewalProfile.Row.Identity)
-                        && (register.FrequencyFor(detail.RenewalProfile.ClientId) == LicenseRenewalFrequency.Unspecified
-                            || PlannerCsv.Validate(detail.RenewalProfile.Row) is not null)));
-            var reminder = missing == 0 ? string.Empty
-                : $" {missing} échéance(s) sur la période sont à compléter dans le suivi des clients (fréquence ou données Planner).";
+            var blocked = _allTrackingRows.Where(row => activeClients.Contains(row.Client.MetadataId))
+                .SelectMany(row => row.Summary.Licenses
+                    .Where(detail => !detail.IsUnused && PlannerWorkflow.IsRenewalWindow(DateOnly.FromDateTime(detail.License.ExpiryDate), today))
+                    .Select(detail => PlannerWorkflow.ExportBlockers(detail.RenewalProfile, register.FrequencyFor(row.Client.MetadataId), pending)))
+                .Where(PlannerWorkflow.NeedsExportSetup).ToArray();
+            var missingFrequency = blocked.Count(blockers => blockers.HasFlag(PlannerExportBlocker.Frequency));
+            var missingPlannerData = blocked.Count(blockers => blockers.HasFlag(PlannerExportBlocker.PlannerData));
+            var reminder = blocked.Length == 0 ? string.Empty
+                : $"\n\n{blocked.Length} licence(s) à compléter. Fréquence client manquante : {missingFrequency}. Données Planner à compléter : {missingPlannerData}. Une licence peut avoir les deux motifs.";
             if (lines.Length == 0)
             {
-                IdeoDialog.Info("Aucune licence à exporter", "Aucune licence prête à être renouvelée dans les 7 jours." + reminder);
+                if (blocked.Length == 0)
+                    IdeoDialog.Info("Aucune licence à exporter", "Aucune licence suivie d’un client abonné n’est prête à être exportée sur la période. Vérifie les échéances et les lots en attente.");
+                else if (IdeoDialog.Confirm("Licences à compléter avant l’export", "Les échéances ont été trouvées." + reminder,
+                             "Ouvre le suivi filtré pour voir les champs à compléter sur chaque licence.",
+                             "Voir les licences à compléter", "Fermer"))
+                    ShowPlannerSetup();
                 return;
             }
 
-            if (missing > 0 && !IdeoDialog.Confirm("Des licences sont à compléter",
-                $"Le CSV contiendra {lines.Length} licence(s) prête(s).{reminder}", primaryLabel: "Exporter les licences prêtes")) return;
+            if (blocked.Length > 0 && !IdeoDialog.Confirm("Certaines licences sont à compléter",
+                $"Le CSV contiendra {lines.Length} licence(s) prête(s).{reminder}", primaryLabel: "Exporter les licences prêtes",
+                secondaryLabel: "Revoir les licences"))
+            {
+                ShowPlannerSetup();
+                return;
+            }
 
             var batch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.Now, Environment.UserName, lines);
             var path = PlannerLicensesWindow.ChooseCsv(Window.GetWindow(this), batch);
@@ -394,10 +411,24 @@ public partial class LicensesView : UserControl
             {
                 throw new IOException("Le lot est enregistré. Tu peux réexporter son CSV depuis « Lots et contrôle CSV ». " + error.Message, error);
             }
-            ScanSummaryText.Text = $"CSV créé pour {lines.Length} licence(s) · {Path.GetFileName(path)}.{reminder}";
+            await LoadAsync();
+            ScanSummaryText.Text = $"CSV créé pour {lines.Length} licence(s) · {Path.GetFileName(path)}."
+                + (blocked.Length > 0 ? $" · {blocked.Length} à compléter" : string.Empty);
         }
         catch (Exception error) { IdeoDialog.Warning("CSV Planner indisponible", error.Message); }
         finally { IsEnabled = true; }
+    }
+
+    private void ShowPlannerSetup()
+    {
+        ShowTracking();
+        TrackingSearchText.Clear();
+        TrackingStatusFilter.SelectedItem = TrackingStatusFilter.Items.OfType<ComboBoxItem>().First(item => Equals(item.Tag, "PlannerSetup"));
+        if (TrackingRows.FirstOrDefault() is { } first)
+        {
+            TrackingList.SelectedItem = first;
+            TrackingList.ScrollIntoView(first);
+        }
     }
 
     private void OpenPlanner_Click(object sender, RoutedEventArgs e)

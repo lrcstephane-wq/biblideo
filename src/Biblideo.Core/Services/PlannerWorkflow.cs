@@ -31,6 +31,22 @@ public static class PlannerWorkflow
             && expiry <= DateOnly.MaxValue.AddMonths(-months) ? expiry.AddMonths(months) : null;
     }
 
+    public static PlannerExportBlocker ExportBlockers(PlannerLicense? profile, LicenseRenewalFrequency frequency,
+        IReadOnlyDictionary<string, DateOnly> pending)
+    {
+        if (profile is not null && pending.ContainsKey(profile.Row.Identity)) return PlannerExportBlocker.Pending;
+
+        var blockers = frequency is LicenseRenewalFrequency.Monthly or LicenseRenewalFrequency.Quarterly or LicenseRenewalFrequency.Annual
+            ? PlannerExportBlocker.None : PlannerExportBlocker.Frequency;
+        if (profile is null || PlannerCsv.Validate(profile.Row) is not null
+            || blockers == PlannerExportBlocker.None && SuggestedExpiry(profile.ConfirmedUntil, frequency) is null)
+            blockers |= PlannerExportBlocker.PlannerData;
+        return blockers;
+    }
+
+    public static bool NeedsExportSetup(PlannerExportBlocker blockers) =>
+        (blockers & (PlannerExportBlocker.Frequency | PlannerExportBlocker.PlannerData)) != 0;
+
     public static PlannerRenewal[] BuildRenewals(PlannerRegister register, DateOnly today, IReadOnlySet<Guid> clients,
         ILookup<Guid, string> unused)
     {
@@ -38,10 +54,10 @@ public static class PlannerWorkflow
         var renewals = new List<PlannerRenewal>();
         foreach (var license in register.Licenses)
         {
+            var frequency = register.FrequencyFor(license.ClientId);
             if (!clients.Contains(license.ClientId) || !IsRenewalWindow(license.ConfirmedUntil, today)
-                || pending.ContainsKey(license.Row.Identity) || IsUnused(license, unused)
-                || PlannerCsv.Validate(license.Row) is not null
-                || SuggestedExpiry(license.ConfirmedUntil, register.FrequencyFor(license.ClientId)) is not { } target) continue;
+                || IsUnused(license, unused) || ExportBlockers(license, frequency, pending) != PlannerExportBlocker.None
+                || SuggestedExpiry(license.ConfirmedUntil, frequency) is not { } target) continue;
             renewals.Add(new(license, target));
         }
         return renewals.OrderBy(line => line.License.ConfirmedUntil).ThenBy(line => line.License.Row.CompanyName).ToArray();

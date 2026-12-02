@@ -30,6 +30,8 @@
                                     <TextBlock Text="{Binding Context}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding DateLabel}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusBrush}" FontSize="11" Margin="0,3,0,0"/>
+                                    <TextBlock Text="{Binding ExportStatus}" Foreground="{Binding ExportBrush}" FontSize="11"
+                                               TextWrapping="Wrap" Visibility="{Binding ExportStatusVisibility}" Margin="0,4,0,0"/>
                                     <Button Content="{Binding EditLabel}" Tag="{Binding}" IsEnabled="{Binding CanEditProfile}"
                                             Click="EditLicense_Click" HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"/>
                                 </StackPanel>

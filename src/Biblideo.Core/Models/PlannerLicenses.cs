@@ -21,6 +21,15 @@ public enum LicenseRenewalFrequency
     Annual = 12
 }
 
+[Flags]
+public enum PlannerExportBlocker
+{
+    None = 0,
+    Frequency = 1,
+    PlannerData = 2,
+    Pending = 4
+}
+
 public sealed record PlannerLicense(Guid ClientId, PlannerLicenseRow Row, DateOnly ConfirmedUntil, string MailModule);
 
 public sealed record PlannerRenewal(PlannerLicense License, DateOnly RequestedUntil)

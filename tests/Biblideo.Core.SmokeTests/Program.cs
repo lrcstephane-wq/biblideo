@@ -581,6 +581,13 @@ try
     var subscribers = new HashSet<Guid> { licenseClient.MetadataId };
     var unusedPlannerKeys = new[] { otherRight }.ToLookup(license => license.ClientId, license => license.Row.KeyId);
     var noUnusedKeys = Array.Empty<PlannerLicense>().ToLookup(license => license.ClientId, license => license.Row.KeyId);
+    var noRequests = new Dictionary<string, DateOnly>();
+    Check(PlannerWorkflow.ExportBlockers(null, LicenseRenewalFrequency.Unspecified, noRequests)
+            == (PlannerExportBlocker.Frequency | PlannerExportBlocker.PlannerData)
+          && PlannerWorkflow.ExportBlockers(adminRight, LicenseRenewalFrequency.Unspecified, noRequests) == PlannerExportBlocker.Frequency
+          && PlannerWorkflow.ExportBlockers(null, LicenseRenewalFrequency.Monthly, noRequests) == PlannerExportBlocker.PlannerData
+          && PlannerWorkflow.ExportBlockers(adminRight, LicenseRenewalFrequency.Monthly, noRequests) == PlannerExportBlocker.None,
+        "Le diagnostic doit distinguer fréquence manquante, données Planner absentes et licence prête.");
     var beforeFrequency = await plannerStorage.ReadPlannerAsync();
     Check(PlannerWorkflow.BuildRenewals(beforeFrequency, baseline, ids, noUnusedKeys).Length == 0,
         "Un droit existant sans fréquence client ne doit jamais être prolongé par défaut.");
@@ -617,6 +624,11 @@ try
     var beforeMail = await plannerStorage.ReadPlannerAsync();
     Check(beforeMail.Licenses.All(right => right.ConfirmedUntil == baseline) && PlannerWorkflow.Pending(beforeMail).Count == 2,
         "Préparer un lot doit enregistrer les demandes en attente sans changer les échéances confirmées.");
+    var pendingRequests = PlannerWorkflow.Pending(beforeMail);
+    Check(PlannerWorkflow.ExportBlockers(adminRight, LicenseRenewalFrequency.Quarterly, pendingRequests) == PlannerExportBlocker.Pending
+          && !PlannerWorkflow.NeedsExportSetup(PlannerExportBlocker.Pending),
+        "Un droit en attente ne doit ni être réexporté ni apparaître comme incomplet.");
+
     var returned = ArchivedMail("planner.msg", $"version=xx, module=2, key=0X0AB12, date={desired:dd/MM/yyyy}");
     var correctOwner = PlannerWorkflow.MatchReceipt(beforeMail, returned);
     Check(correctOwner.Length == 1 && correctOwner[0].Row.Identity == adminRight.Row.Identity,
