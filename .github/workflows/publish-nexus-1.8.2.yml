@@ -1,0 +1,53 @@
+name: Publication Idéo Nexus 1.8.2
+
+on:
+  push:
+    branches: ["codex/publish-nexus-1.8.2"]
+    paths: [".github/workflows/publish-nexus-1.8.2.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-nexus-1.8.2
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Récupérer le code de la version
+        uses: actions/checkout@v4
+        with:
+          ref: "64127a87f8334020b8508b5384dbff6f78f96376"
+          persist-credentials: false
+
+      - name: Installer .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compiler et lancer les tests métier
+        shell: pwsh
+        run: |
+          dotnet build Biblideo.sln -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/Biblideo.Core.SmokeTests -c Release --no-build
+
+      - name: Générer l’exécutable Windows
+        run: dotnet publish src/Biblideo.App -c Release -r win-x64 --self-contained true -p:NexusPreview=false -p:Version=1.8.2 -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o publish
+
+      - name: Publier Idéo Nexus
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: pwsh
+        run: |
+          $binary = Join-Path $PWD 'publish/Biblideo.exe'
+          if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Biblideo.exe manquant.' }
+          $notes = @'
+          - Biblidéo : les licences sont renseignées dans le suivi des clients à partir des informations de la fiche et des mails existants.
+          - Biblidéo : fréquence de renouvellement mensuelle, trimestrielle ou annuelle par client.
+          - Biblidéo : un bouton génère le CSV Planner pour les licences suivies des clients abonnés qui expirent dans moins de 7 jours. Les échéances sont calculées selon la fréquence du client.
+          - Planner : le CSV de référence sert à comparer les données. Les lots restent accessibles pour le suivi des confirmations.
+          '@
+          gh release create v1.8.2 "$binary" --target "64127a87f8334020b8508b5384dbff6f78f96376" --latest --title "Idéo Nexus 1.8.2" --notes "$notes"
