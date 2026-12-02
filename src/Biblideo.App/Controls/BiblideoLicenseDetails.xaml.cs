@@ -4,6 +4,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Biblideo.App.Services;
 using Biblideo.App.ViewModels;
+using Biblideo.App.Views;
+using Biblideo.Core.Services;
 using Biblideo.Core.Models;
 
 namespace Biblideo.App.Controls;
@@ -14,7 +16,15 @@ public partial class BiblideoLicenseDetails : UserControl
     private ClientRecord? _client;
     private int _displayVersion;
 
-    public BiblideoLicenseDetails() => InitializeComponent();
+    private LicenseRenewalFrequency _shownFrequency;
+    private static readonly FrequencyOption[] Frequencies = Enum.GetValues<LicenseRenewalFrequency>()
+        .Select(value => new FrequencyOption(value, PlannerWorkflow.FrequencyLabel(value))).ToArray();
+
+    public BiblideoLicenseDetails()
+    {
+        InitializeComponent();
+        FrequencyBox.ItemsSource = Frequencies;
+    }
 
     internal ClientModuleContext? Context { get; set; }
     internal event EventHandler? UsageChanged;
@@ -23,6 +33,7 @@ public partial class BiblideoLicenseDetails : UserControl
     {
         _displayVersion++;
         _client = null;
+        RenewalControls.Visibility = Visibility.Collapsed;
         KeysList.ItemsSource = null;
         CountText.Text = message;
         NoticeText.Text = string.Empty;
@@ -32,6 +43,10 @@ public partial class BiblideoLicenseDetails : UserControl
     {
         var version = ++_displayVersion;
         _client = summary.Client;
+        _shownFrequency = summary.RenewalFrequency;
+        FrequencyBox.SelectedItem = Frequencies.FirstOrDefault(option => option.Value == _shownFrequency) ?? Frequencies[0];
+        FrequencyBox.IsEnabled = SaveFrequency.IsEnabled = AddLicense.IsEnabled = usage.CanEdit;
+        RenewalControls.Visibility = Visibility.Visible;
         var view = new ClientLicenseRowViewModel(summary);
         CountText.Text = view.ValidLicenseDisplay;
         var notices = new List<string>();
@@ -71,9 +86,53 @@ public partial class BiblideoLicenseDetails : UserControl
             var brush = detail.IsUnused ? "MutedBrush" : expired ? "WarningBrush" : "SuccessBrush";
             var key = detail.Key ?? keys?.GetValueOrDefault(detail.License.KeyId);
             return new DetailRow(detail, key ?? fallback, $"Échéance · {detail.License.ExpiryDate:dd/MM/yyyy}",
-                status, (Brush)FindResource(brush), canEdit);
+                status, (Brush)FindResource(brush), canEdit, key);
         }).ToArray();
     }
+
+    private async void SaveFrequency_Click(object sender, RoutedEventArgs e)
+    {
+        if (_client is not { } client || Context is not { } context
+            || FrequencyBox.SelectedItem is not FrequencyOption choice || choice.Value == _shownFrequency) return;
+        IsEnabled = false;
+        try
+        {
+            var register = await NexusRegistryClient.ReadPlannerAsync();
+            if (register.FrequencyFor(client.MetadataId) != _shownFrequency)
+                throw new InvalidOperationException("La fréquence a changé. Actualise la fiche.");
+            await NexusRegistryClient.SetClientRenewalFrequencyAsync(context, register.Revision, client.MetadataId, choice.Value);
+            UsageChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception error) { IdeoDialog.Warning("Fréquence non enregistrée", error.Message); }
+        finally { IsEnabled = true; }
+    }
+
+    private async void AddLicense_Click(object sender, RoutedEventArgs e) => await EditLicenseAsync(null);
+
+    private async void EditLicense_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DetailRow row }) await EditLicenseAsync(row);
+    }
+
+    private async Task EditLicenseAsync(DetailRow? row)
+    {
+        if (_client is not { } client || Context is not { } context || row is { CanEditProfile: false }) return;
+        IsEnabled = false;
+        try
+        {
+            var register = await NexusRegistryClient.ReadPlannerAsync();
+            if (_client != client || !IsVisible) return;
+            var editor = new ClientLicenseEditorWindow(context, client, register, row?.Detail, row?.KeyValue)
+            {
+                Owner = Window.GetWindow(this)
+            };
+            if (editor.ShowDialog() == true) UsageChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception error) { IdeoDialog.Warning("Licence non enregistrée", error.Message); }
+        finally { IsEnabled = true; }
+    }
+
+    private sealed record FrequencyOption(LicenseRenewalFrequency Value, string Label);
 
     private async void SetUsage_Click(object sender, RoutedEventArgs e)
     {
@@ -103,10 +162,12 @@ public partial class BiblideoLicenseDetails : UserControl
     }
 
     private sealed record DetailRow(BiblideoLicenseDetail Detail, string KeyText, string DateLabel,
-        string StatusLabel, Brush StatusBrush, bool CanEdit)
+        string StatusLabel, Brush StatusBrush, bool CanEdit, string? KeyValue)
     {
         public string Context => string.Join(" · ", new[] { Detail.ModuleLabel ?? Detail.License.Module, Detail.ContactEmail }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
+        public bool CanEditProfile => CanEdit && KeyValue is not null;
+        public string EditLabel => Detail.RenewalProfile is null ? "Compléter pour le Planner" : "Modifier les données Planner";
         public bool IsFollowed => !Detail.IsUnused;
         public string FollowLabel => IsFollowed ? "Suivie" : "Inutilisée";
         public string ActionLabel => IsFollowed ? "Marquer cette clé comme inutilisée" : "Remettre cette clé en suivi";

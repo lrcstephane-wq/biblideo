@@ -553,7 +553,7 @@ try
     var userModule = machine with { Module = "Utilisateur" };
     var otherClientRow = machine with { CompanyName = "Fiche B", CompanyReference = "REF-B", MachineKey = "", UserKey = "User-B" };
     var baseline = new DateOnly(2026, 12, 7);
-    var desired = DateOnly.FromDateTime(DateTime.Today).AddYears(2);
+    var desired = baseline.AddMonths(3);
     var adminRight = new PlannerLicense(licenseClient.MetadataId, machine, baseline, "2");
     var userRight = new PlannerLicense(licenseClient.MetadataId, userModule, baseline, "1");
     var otherRight = new PlannerLicense(emptyClient.MetadataId, otherClientRow, baseline, "2");
@@ -571,14 +571,49 @@ try
     var plannerRoot = Path.Combine(testRoot, "planner-tests");
     Directory.CreateDirectory(plannerRoot);
     var plannerStorage = new NexusFileRegistry(plannerRoot, readOnly: false);
-    await plannerStorage.ImportPlannerAsync(0, rightsForPlanner);
-    var plannerRegister = await plannerStorage.ReadPlannerAsync();
+    foreach (var right in rightsForPlanner)
+    {
+        var current = await plannerStorage.ReadPlannerAsync();
+        await plannerStorage.SaveClientLicenseAsync(current.Revision, right);
+    }
+
     var ids = new HashSet<Guid> { licenseClient.MetadataId, emptyClient.MetadataId };
+    var subscribers = new HashSet<Guid> { licenseClient.MetadataId };
     var unusedPlannerKeys = new[] { otherRight }.ToLookup(license => license.ClientId, license => license.Row.KeyId);
-    Check(PlannerWorkflow.Due(plannerRegister, baseline, ids, unusedPlannerKeys).Length == 2,
-        "Les clés inutilisées et les fiches sans licence ne doivent jamais remplir le lot proposé.");
-    var plannerBatch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.UtcNow, "Test", [new(adminRight, desired), new(userRight, desired)]);
-    await plannerStorage.PreparePlannerBatchAsync(plannerRegister.Revision, plannerBatch, baseline, ids);
+    var noUnusedKeys = Array.Empty<PlannerLicense>().ToLookup(license => license.ClientId, license => license.Row.KeyId);
+    var beforeFrequency = await plannerStorage.ReadPlannerAsync();
+    Check(PlannerWorkflow.BuildRenewals(beforeFrequency, baseline, ids, noUnusedKeys).Length == 0,
+        "Un droit existant sans fréquence client ne doit jamais être prolongé par défaut.");
+    await plannerStorage.SetClientRenewalFrequencyAsync(beforeFrequency.Revision, licenseClient.MetadataId, LicenseRenewalFrequency.Quarterly);
+    var firstFrequency = await plannerStorage.ReadPlannerAsync();
+    await plannerStorage.SetClientRenewalFrequencyAsync(firstFrequency.Revision, emptyClient.MetadataId, LicenseRenewalFrequency.Annual);
+    var plannerRegister = await plannerStorage.ReadPlannerAsync();
+    var due = PlannerWorkflow.BuildRenewals(plannerRegister, baseline.AddDays(-6), subscribers, noUnusedKeys);
+    Check(due.Length == 2 && due.All(line => line.RequestedUntil == desired)
+          && PlannerWorkflow.BuildRenewals(plannerRegister, baseline, ids, unusedPlannerKeys).Length == 2,
+        "Le lot doit reprendre les droits suivis et abonnés selon la fréquence de leur client.");
+    Check(PlannerWorkflow.BuildRenewals(plannerRegister, baseline.AddDays(-7), ids, noUnusedKeys).Length == 0
+          && PlannerWorkflow.BuildRenewals(plannerRegister, baseline.AddDays(1), ids, noUnusedKeys).Length == 0
+          && PlannerWorkflow.BuildRenewals(plannerRegister, baseline, ids, noUnusedKeys)
+              .Any(line => line.License.ClientId == emptyClient.MetadataId && line.RequestedUntil == baseline.AddYears(1))
+          && PlannerWorkflow.SuggestedExpiry(new DateOnly(2028, 1, 31), LicenseRenewalFrequency.Monthly) == new DateOnly(2028, 2, 29),
+        "Le lot exclut les échéances déjà dépassées ou à J+7 et calcule les dates mensuelles et annuelles.");
+    var plannerBatch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.UtcNow, "Test", due);
+    try
+    {
+        var wrongDates = plannerBatch with
+        {
+            Lines = due.Select(line => line with { RequestedUntil = line.RequestedUntil.AddDays(1) }).ToArray()
+        };
+        await plannerStorage.PreparePlannerBatchAsync(plannerRegister.Revision, wrongDates, baseline.AddDays(-6), subscribers);
+        Check(false, "Un lot dont la date diffère de la fréquence client doit être refusé.");
+    }
+    catch (InvalidOperationException)
+    {
+        Check((await plannerStorage.ReadPlannerAsync()).Revision == plannerRegister.Revision,
+            "Une génération refusée ne doit modifier ni les dates ni les lots.");
+    }
+    await plannerStorage.PreparePlannerBatchAsync(plannerRegister.Revision, plannerBatch, baseline.AddDays(-6), subscribers);
     var beforeMail = await plannerStorage.ReadPlannerAsync();
     Check(beforeMail.Licenses.All(right => right.ConfirmedUntil == baseline) && PlannerWorkflow.Pending(beforeMail).Count == 2,
         "Préparer un lot doit enregistrer les demandes en attente sans changer les échéances confirmées.");
@@ -604,7 +639,7 @@ try
     await plannerStorage.CancelPlannerBatchAsync(afterMail.Revision, plannerBatch.Id);
     var cancelled = await plannerStorage.ReadPlannerAsync();
     Check(cancelled.Batches.Single().Cancelled && PlannerWorkflow.Pending(cancelled).Count == 0
-          && cancelled.Audit.Length == 4, "Annuler l’attente conserve le lot et le journal sans retirer un droit confirmé.");
+          && cancelled.Audit.Length == 8, "Annuler l’attente conserve le lot et le journal sans retirer un droit confirmé.");
 
     File.WriteAllText(incoming.FullPath, "contenu msg de test");
     var licenseDestination = Path.Combine(restoredPath, "01_Licence_Biblideo");

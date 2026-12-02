@@ -98,7 +98,8 @@ public sealed partial class LicenseManagementService
     }
 
     public ClientLicenseSummary Summarize(ClientRecord client, IReadOnlyList<ParsedLicenseMessage> messages, DateTime today,
-        int warningDays, IEnumerable<string>? unusedKeys = null, IEnumerable<PlannerLicense>? registered = null)
+        int warningDays, IEnumerable<string>? unusedKeys = null, IEnumerable<PlannerLicense>? registered = null,
+        LicenseRenewalFrequency renewalFrequency = LicenseRenewalFrequency.Unspecified)
     {
         var unused = unusedKeys?.ToHashSet(StringComparer.Ordinal) ?? [];
         string UsageKey(ArchivedBiblideoLicense license) => unused.Contains(license.KeyId)
@@ -111,7 +112,9 @@ public sealed partial class LicenseManagementService
             .SelectMany(message => message.Licenses.Where(license => !IsCovered(license)).Select(license =>
             {
                 var usageId = UsageKey(license);
-                return new BiblideoLicenseDetail(license, message.FullPath, unused.Contains(usageId), UsageKeyId: usageId);
+                var recipients = message.Recipients.Select(NormalizeEmail).Where(email => email.Length > 0).Distinct().Take(2).ToArray();
+                return new BiblideoLicenseDetail(license, message.FullPath, unused.Contains(usageId),
+                    ContactEmail: recipients.Length == 1 ? recipients[0] : null, UsageKeyId: usageId);
             }));
         var legacyDetails = mailDetails.GroupBy(detail => detail.License.KeyId).SelectMany(LatestLegacyRights);
         var registeredDetails = planner.SelectMany(group => group).Select(row =>
@@ -120,7 +123,7 @@ public sealed partial class LicenseManagementService
                 row.Row.Version, row.MailModule, KeyFingerprint(row.Row.Key, normalizeMachine: false));
             var usageId = UsageKey(license);
             return new BiblideoLicenseDetail(license, string.Empty, unused.Contains(usageId), row.Row.Key, row.Row.Module,
-                row.Row.ContactEmail, usageId);
+                row.Row.ContactEmail, usageId, row);
         });
         var licenses = legacyDetails.Concat(registeredDetails)
             .OrderBy(detail => detail.IsUnused)
@@ -146,6 +149,7 @@ public sealed partial class LicenseManagementService
         return new ClientLicenseSummary
         {
             Client = client,
+            RenewalFrequency = renewalFrequency,
             ExpiryDate = expiry,
             MessageCount = messages.Count,
             ValidLicenseCount = active.Count(detail => detail.License.ExpiryDate.Date >= currentDate),

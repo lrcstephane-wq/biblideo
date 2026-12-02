@@ -77,19 +77,26 @@ internal static class NexusRegistryClient
         return await registry.ReadPlannerAsync();
     }
 
-    public static async Task ImportPlannerAsync(ClientModuleContext context, long revision, PlannerLicense[] approved)
+    public static async Task SaveClientLicenseAsync(ClientModuleContext context, long revision, PlannerLicense license)
     {
         var clients = await BiblideoClientDirectory.ReadAsync(context);
-        var ids = clients.Select(client => client.Id).ToHashSet();
-        if (approved.Any(row => !ids.Contains(row.ClientId)))
-            throw new InvalidOperationException("Une fiche client sélectionnée a changé. Actualise les clients.");
-        await Open().ImportPlannerAsync(revision, approved);
+        if (!clients.Any(client => client.Id == license.ClientId))
+            throw new InvalidOperationException("La fiche client a changé. Actualise les clients.");
+        await Open().SaveClientLicenseAsync(revision, license);
     }
 
-    public static async Task PreparePlannerBatchAsync(ClientModuleContext context, long revision, PlannerBatch batch, DateOnly cutoff)
+    public static async Task SetClientRenewalFrequencyAsync(ClientModuleContext context, long revision, Guid clientId, LicenseRenewalFrequency frequency)
     {
         var clients = await BiblideoClientDirectory.ReadAsync(context);
-        await Open().PreparePlannerBatchAsync(revision, batch, cutoff, clients.Select(client => client.Id).ToHashSet());
+        if (!clients.Any(client => client.Id == clientId))
+            throw new InvalidOperationException("La fiche client a changé. Actualise les clients.");
+        await Open().SetClientRenewalFrequencyAsync(revision, clientId, frequency);
+    }
+
+    public static async Task PreparePlannerBatchAsync(ClientModuleContext context, long revision, PlannerBatch batch, DateOnly today)
+    {
+        var clients = await BiblideoClientDirectory.ReadAsync(context, subscribedOnly: true);
+        await Open().PreparePlannerBatchAsync(revision, batch, today, clients.Select(client => client.Id).ToHashSet());
     }
 
     public static Task CancelPlannerBatchAsync(long revision, Guid id) => Open().CancelPlannerBatchAsync(revision, id);

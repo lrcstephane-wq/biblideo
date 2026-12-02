@@ -11,6 +11,46 @@ public static class PlannerWorkflow
                 : group.OrderByDescending(row => PlannerCsv.TryDate(row.ExpirationDate, out var date) ? date : default).Take(1))
             .ToArray();
 
+    public const string BiblideoProduct = "Protection bibliothèque - Idéo";
+
+    public static string FrequencyLabel(LicenseRenewalFrequency frequency) => frequency switch
+    {
+        LicenseRenewalFrequency.Monthly => "Mensuelle",
+        LicenseRenewalFrequency.Quarterly => "Trimestrielle",
+        LicenseRenewalFrequency.Annual => "Annuelle",
+        _ => "Fréquence à renseigner"
+    };
+
+    public static bool IsRenewalWindow(DateOnly expiry, DateOnly today) =>
+        expiry.DayNumber - today.DayNumber is >= 0 and < 7;
+
+    public static DateOnly? SuggestedExpiry(DateOnly expiry, LicenseRenewalFrequency frequency)
+    {
+        var months = (int)frequency;
+        return frequency is LicenseRenewalFrequency.Monthly or LicenseRenewalFrequency.Quarterly or LicenseRenewalFrequency.Annual
+            && expiry <= DateOnly.MaxValue.AddMonths(-months) ? expiry.AddMonths(months) : null;
+    }
+
+    public static PlannerRenewal[] BuildRenewals(PlannerRegister register, DateOnly today, IReadOnlySet<Guid> clients,
+        ILookup<Guid, string> unused)
+    {
+        var pending = Pending(register);
+        var renewals = new List<PlannerRenewal>();
+        foreach (var license in register.Licenses)
+        {
+            if (!clients.Contains(license.ClientId) || !IsRenewalWindow(license.ConfirmedUntil, today)
+                || pending.ContainsKey(license.Row.Identity) || IsUnused(license, unused)
+                || PlannerCsv.Validate(license.Row) is not null
+                || SuggestedExpiry(license.ConfirmedUntil, register.FrequencyFor(license.ClientId)) is not { } target) continue;
+            renewals.Add(new(license, target));
+        }
+        return renewals.OrderBy(line => line.License.ConfirmedUntil).ThenBy(line => line.License.Row.CompanyName).ToArray();
+    }
+
+    public static bool IsUnused(PlannerLicense license, ILookup<Guid, string> unused) =>
+        unused[license.ClientId].Contains(license.Row.KeyId)
+        || unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(license.Row.Key, normalizeMachine: false));
+
     public static PlannerLicense[] Merge(PlannerRegister register, IReadOnlyList<PlannerLicense> approved)
     {
         if (approved.Count == 0 || approved.Any(row => row.ClientId == Guid.Empty || PlannerCsv.Validate(row.Row) != null)
@@ -52,15 +92,6 @@ public static class PlannerWorkflow
         return register.Batches.Where(batch => !batch.Cancelled).SelectMany(batch => batch.Lines)
             .Where(line => dates.TryGetValue(line.Identity, out var expiry) && expiry < line.RequestedUntil)
             .GroupBy(line => line.Identity).ToDictionary(group => group.Key, group => group.Max(line => line.RequestedUntil));
-    }
-
-    public static PlannerLicense[] Due(PlannerRegister register, DateOnly cutoff, IReadOnlySet<Guid> clients, ILookup<Guid, string> unused)
-    {
-        var pending = Pending(register);
-        return register.Licenses.Where(license => license.ConfirmedUntil <= cutoff && clients.Contains(license.ClientId)
-            && !pending.ContainsKey(license.Row.Identity) && !unused[license.ClientId].Contains(license.Row.KeyId)
-            && !unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(license.Row.Key, normalizeMachine: false)))
-            .OrderBy(license => license.ConfirmedUntil).ThenBy(license => license.Row.CompanyName).ToArray();
     }
 
     public static PlannerLicense[] Confirm(PlannerRegister register, IReadOnlyList<PlannerReceipt> receipts)

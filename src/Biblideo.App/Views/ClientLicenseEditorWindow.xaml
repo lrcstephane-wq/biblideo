@@ -1,0 +1,47 @@
+<Window x:Class="Biblideo.App.Views.ClientLicenseEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Licence Biblidéo" Width="560" Height="685" MinHeight="460" MinWidth="450"
+        Background="{StaticResource BackgroundBrush}" Foreground="{StaticResource TextBrush}"
+        Icon="/Biblideo;component/Assets/ideo-mark.png" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="20">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock x:Name="ClientNameText" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock Text="Ces informations servent au CSV TopSolid Planner." Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <TextBlock x:Name="ErrorText" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Annuler" IsCancel="True" Margin="0,0,8,0"/>
+                <Button x:Name="SaveButton" Content="Enregistrer la licence" Style="{StaticResource PrimaryButton}" Click="Save_Click"/>
+            </StackPanel>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="Clé machine (0x…) ou utilisateur"/>
+                <TextBox x:Name="KeyBox" Margin="0,4,0,10"/>
+                <TextBlock Text="Société dans le Planner"/>
+                <TextBox x:Name="CompanyBox" Margin="0,4,0,10"/>
+                <TextBlock Text="Référence société dans le Planner"/>
+                <TextBox x:Name="ReferenceBox" Margin="0,4,0,10"/>
+                <TextBlock Text="Adresse qui reçoit la licence"/>
+                <TextBox x:Name="EmailBox" Margin="0,4,0,10"/>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,8,0">
+                        <TextBlock Text="Module dans le Planner"/>
+                        <ComboBox x:Name="ModuleBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="Version"/>
+                        <TextBox x:Name="VersionBox" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Grid>
+                <TextBlock Text="Code du module dans le mail (après module=)"/>
+                <TextBox x:Name="MailModuleBox" Margin="0,4,0,10"/>
+                <TextBlock Text="Échéance actuelle (JJ/MM/AAAA)"/>
+                <TextBox x:Name="ExpiryBox" Margin="0,4,0,0"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

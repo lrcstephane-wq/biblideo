@@ -96,9 +96,12 @@ public partial class ClientsView : UserControl
             var usage = await NexusRegistryClient.LoadBiblideoUsageAsync();
             var messages = await _licenseCatalogService.ReadAsync(paths, _appSettings.GetEffectiveLicenseIndexPath(), updateIndex: usage.CanEdit);
             PlannerLicense[] registered = [];
+            var frequency = LicenseRenewalFrequency.Unspecified;
             try
             {
-                var planner = await NexusRegistryClient.ReadPlannerAsync();
+                var planner = await NexusRegistryClient.ReconcilePlannerAsync(
+                    messages.Select(message => new PlannerReceipt(client.MetadataId, message)).ToArray(), usage.CanEdit);
+                frequency = planner.FrequencyFor(client.MetadataId);
                 registered = planner.Licenses.Where(license => license.ClientId == client.MetadataId).ToArray();
             }
             catch (Exception exception)
@@ -106,7 +109,7 @@ public partial class ClientsView : UserControl
                 usage = usage with { Notice = $"Registre Planner indisponible · {exception.Message}" };
             }
             var summary = _licenseManagementService.Summarize(client, messages, DateTime.Today,
-                _appSettings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId], registered);
+                _appSettings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId], registered, frequency);
             if (!IsCurrentClient(client)) return;
 
             var row = new ClientLicenseRowViewModel(summary);

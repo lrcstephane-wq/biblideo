@@ -9,7 +9,7 @@ internal static class BiblideoClientDirectory
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
 
-    public static async Task<NexusCustomer[]> ReadAsync(ClientModuleContext context)
+    public static async Task<NexusCustomer[]> ReadAsync(ClientModuleContext context, bool subscribedOnly = false)
     {
         if (!Directory.Exists(context.ClientsRootPath))
             throw new DirectoryNotFoundException("La racine des dossiers clients est inaccessible.");
@@ -35,7 +35,8 @@ internal static class BiblideoClientDirectory
             if (!ids.Add(entry.Id) || !folders.Add(entry.FolderName))
                 throw new InvalidDataException("Le registre contient un identifiant ou un dossier client en double.");
 
-            result.Add(new NexusCustomer(entry.Id, folder!.DisplayName));
+            if (!subscribedOnly || folder!.IsSubscribed)
+                result.Add(new NexusCustomer(entry.Id, folder!.DisplayName));
         }
 
         return result.OrderBy(client => client.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();

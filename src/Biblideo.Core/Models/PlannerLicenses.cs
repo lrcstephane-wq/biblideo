@@ -13,6 +13,14 @@ public sealed record PlannerLicenseRow(string Product, string Version, string Mo
         Module.ToUpperInvariant(), KeyId);
 }
 
+public enum LicenseRenewalFrequency
+{
+    Unspecified = 0,
+    Monthly = 1,
+    Quarterly = 3,
+    Annual = 12
+}
+
 public sealed record PlannerLicense(Guid ClientId, PlannerLicenseRow Row, DateOnly ConfirmedUntil, string MailModule);
 
 public sealed record PlannerRenewal(PlannerLicense License, DateOnly RequestedUntil)
@@ -22,8 +30,12 @@ public sealed record PlannerRenewal(PlannerLicense License, DateOnly RequestedUn
 
 public sealed record PlannerBatch(Guid Id, DateTimeOffset CreatedAt, string Operator, PlannerRenewal[] Lines, bool Cancelled = false);
 public sealed record PlannerAudit(DateTimeOffset Timestamp, string Operator, string Action, Guid? BatchId, int Count);
-public sealed record PlannerRegister(long Revision, PlannerLicense[] Licenses, PlannerBatch[] Batches, PlannerAudit[] Audit)
+public sealed record PlannerRegister(long Revision, PlannerLicense[] Licenses, PlannerBatch[] Batches, PlannerAudit[] Audit,
+    Dictionary<Guid, LicenseRenewalFrequency>? ClientFrequencies = null)
 {
+    public LicenseRenewalFrequency FrequencyFor(Guid clientId) =>
+        ClientFrequencies?.GetValueOrDefault(clientId) ?? LicenseRenewalFrequency.Unspecified;
+
     public static PlannerRegister Empty { get; } = new(0, [], [], []);
 }
 

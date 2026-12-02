@@ -34,7 +34,7 @@ public sealed record ArchivedBiblideoLicense(string KeyId, string KeyLabel, Date
     string? Version = null, string? Module = null, string? LegacyKeyId = null);
 
 public sealed record BiblideoLicenseDetail(ArchivedBiblideoLicense License, string SourcePath, bool IsUnused,
-    string? Key = null, string? ModuleLabel = null, string? ContactEmail = null, string? UsageKeyId = null);
+    string? Key = null, string? ModuleLabel = null, string? ContactEmail = null, string? UsageKeyId = null, PlannerLicense? RenewalProfile = null);
 
 public sealed class LicenseInboxItem
 {
@@ -53,6 +53,7 @@ public sealed class ClientLicenseSummary
     public int ValidLicenseCount { get; init; }
     public IReadOnlyList<BiblideoLicenseDetail> Licenses { get; init; } = [];
     public bool HasUpcomingRenewal { get; init; }
+    public LicenseRenewalFrequency RenewalFrequency { get; init; }
     public bool NeedsAttention => UnreadableCount > 0 || State is ClientLicenseState.Expired or ClientLicenseState.Unreadable;
     public int UnreadableCount { get; init; }
     public required ClientLicenseState State { get; init; }

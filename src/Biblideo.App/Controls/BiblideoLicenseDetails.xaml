@@ -6,6 +6,16 @@
             <TextBlock Text="LICENCES BIBLIDÉO" Style="{StaticResource EyebrowText}"/>
             <TextBlock x:Name="CountText" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0"/>
             <TextBlock x:Name="NoticeText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="11"/>
+            <StackPanel x:Name="RenewalControls" Margin="0,10,0,0" Visibility="Collapsed">
+                <TextBlock Text="Fréquence de renouvellement du client" Foreground="{StaticResource MutedBrush}"/>
+                <DockPanel Margin="0,4,0,6">
+                    <Button x:Name="SaveFrequency" DockPanel.Dock="Right" Content="Enregistrer" Click="SaveFrequency_Click" Margin="6,0,0,0"/>
+                    <ComboBox x:Name="FrequencyBox" TextSearch.TextPath="Label" AutomationProperties.Name="Fréquence de renouvellement">
+                        <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}"/></DataTemplate></ComboBox.ItemTemplate>
+                    </ComboBox>
+                </DockPanel>
+                <Button x:Name="AddLicense" Content="Ajouter une licence" HorizontalAlignment="Left" Click="AddLicense_Click"/>
+            </StackPanel>
             <ItemsControl x:Name="KeysList">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -20,6 +30,8 @@
                                     <TextBlock Text="{Binding Context}" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding DateLabel}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                     <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusBrush}" FontSize="11" Margin="0,3,0,0"/>
+                                    <Button Content="{Binding EditLabel}" Tag="{Binding}" IsEnabled="{Binding CanEditProfile}"
+                                            Click="EditLicense_Click" HorizontalAlignment="Left" Padding="8,4" Margin="0,6,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
                                     <ToggleButton Style="{StaticResource SwitchToggle}" IsChecked="{Binding IsFollowed, Mode=OneWay}"

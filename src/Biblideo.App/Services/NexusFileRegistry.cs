@@ -34,25 +34,36 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
         }
     }
 
-    public Task ImportPlannerAsync(long revision, PlannerLicense[] approved) =>
+    public Task SaveClientLicenseAsync(long revision, PlannerLicense license) =>
         MutateAsync(PlannerPath, ReadPlannerAsync, register =>
         {
             CheckPlannerRevision(register, revision);
-            var licenses = PlannerWorkflow.Merge(register, approved);
-            return RecordPlannerEvent(register with { Licenses = licenses }, "import", null, approved.Length);
+            var licenses = PlannerWorkflow.Merge(register, [license]);
+            return RecordPlannerEvent(register with { Licenses = licenses }, "fiche client", null, 1);
         });
 
-    public Task PreparePlannerBatchAsync(long revision, PlannerBatch batch, DateOnly cutoff, IReadOnlySet<Guid> clients) =>
+    public Task SetClientRenewalFrequencyAsync(long revision, Guid clientId, LicenseRenewalFrequency frequency) =>
+        MutateAsync(PlannerPath, ReadPlannerAsync, register =>
+        {
+            CheckPlannerRevision(register, revision);
+            if (clientId == Guid.Empty || !Enum.IsDefined(frequency))
+                throw new InvalidOperationException("La fréquence de renouvellement est invalide.");
+            Dictionary<Guid, LicenseRenewalFrequency> frequencies = register.ClientFrequencies is null ? [] : new Dictionary<Guid, LicenseRenewalFrequency>(register.ClientFrequencies);
+            if (frequency == LicenseRenewalFrequency.Unspecified) frequencies.Remove(clientId);
+            else frequencies[clientId] = frequency;
+            return RecordPlannerEvent(register with { ClientFrequencies = frequencies }, "fréquence client", null, 1);
+        });
+
+    public Task PreparePlannerBatchAsync(long revision, PlannerBatch batch, DateOnly today, IReadOnlySet<Guid> clients) =>
         MutateAsync(PlannerPath, ReadPlannerAsync, async register =>
         {
             CheckPlannerRevision(register, revision);
             var unused = await ReadUnusedBiblideoKeysAsync();
-            var allowed = PlannerWorkflow.Due(register, cutoff, clients, unused).ToDictionary(row => row.Row.Identity);
-            var today = DateOnly.FromDateTime(DateTime.Today);
-            if (batch.Lines.Length == 0 || batch.Lines.Select(row => row.Identity).Distinct().Count() != batch.Lines.Length
-                || batch.Lines.Any(line => !allowed.TryGetValue(line.Identity, out var current) || current != line.License
-                    || line.RequestedUntil <= today || line.RequestedUntil <= current.ConfirmedUntil))
-                throw new InvalidOperationException("Vérifie la sélection : chaque nouvelle échéance doit être future et prolonger le droit actuel.");
+            var allowed = PlannerWorkflow.BuildRenewals(register, today, clients, unused).ToDictionary(row => row.Identity);
+            if (batch.Lines.Length == 0 || batch.Lines.Length != allowed.Count
+                || batch.Lines.Select(row => row.Identity).Distinct().Count() != batch.Lines.Length
+                || batch.Lines.Any(line => !allowed.TryGetValue(line.Identity, out var current) || current != line))
+                throw new InvalidOperationException("Les licences à renouveler ont changé. Actualise avant de générer le CSV.");
             _ = PlannerCsv.Write(batch.Lines);
             return RecordPlannerEvent(register with { Batches = [.. register.Batches, batch] }, "lot préparé", batch.Id, batch.Lines.Length);
         });

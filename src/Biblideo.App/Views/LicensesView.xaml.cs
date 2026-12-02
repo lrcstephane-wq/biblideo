@@ -28,6 +28,7 @@ public partial class LicensesView : UserControl
     private LicenseInboxRowViewModel? _selectedInboxRow;
     private ClientLicenseRowViewModel? _selectedTrackingRow;
     private bool _loading;
+    private bool _readyForPlannerExport;
     private NexusBiblideoUsage? _biblideoUsage;
     private IReadOnlyDictionary<Guid, ParsedLicenseMessage[]> _plannerArchives = new Dictionary<Guid, ParsedLicenseMessage[]>();
 
@@ -52,6 +53,7 @@ public partial class LicensesView : UserControl
     {
         if (_loading) return;
         _loading = true;
+        _readyForPlannerExport = false;
         IsEnabled = false;
         ScanSummaryText.Text = "Lecture de la boîte et des dossiers clients…";
         try
@@ -107,7 +109,7 @@ public partial class LicensesView : UserControl
             {
                 var clientMessages = _plannerArchives.GetValueOrDefault(client.MetadataId) ?? [];
                 var summary = _licenseService.Summarize(client, clientMessages, DateTime.Today,
-                    _settings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId], plannerByClient[client.MetadataId]);
+                    _settings.LicenseRenewalWarningDays, usage.UnusedKeys[client.MetadataId], plannerByClient[client.MetadataId], planner.FrequencyFor(client.MetadataId));
                 _allTrackingRows.Add(new ClientLicenseRowViewModel(summary));
             }
 
@@ -115,6 +117,7 @@ public partial class LicensesView : UserControl
             RefreshTracking();
             UpdateSummary();
             if (plannerError is not null) ScanSummaryText.Text += $" · Registre Planner : {plannerError}";
+            _readyForPlannerExport = plannerError is null;
         }
         catch (Exception exception)
         {
@@ -344,9 +347,57 @@ public partial class LicensesView : UserControl
 
     private async void ManagePlanner_Click(object sender, RoutedEventArgs e)
     {
-        var window = new PlannerLicensesWindow(_clientSettings, _plannerArchives) { Owner = Window.GetWindow(this) };
+        var window = new PlannerLicensesWindow(_allTrackingRows.Select(row => row.Summary)) { Owner = Window.GetWindow(this) };
         window.ShowDialog();
         await LoadAsync();
+    }
+
+    private async void ExportPlanner_Click(object sender, RoutedEventArgs e)
+    {
+        await LoadAsync();
+        if (!_readyForPlannerExport) return;
+        IsEnabled = false;
+        try
+        {
+            var usage = await NexusRegistryClient.LoadBiblideoUsageAsync();
+            if (!usage.CanEdit) throw new InvalidOperationException(usage.Notice ?? "Le registre est en lecture seule.");
+            var register = await NexusRegistryClient.ReadPlannerAsync();
+            var activeClients = (await BiblideoClientDirectory.ReadAsync(_clientSettings, subscribedOnly: true))
+                .Select(client => client.Id).ToHashSet();
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            var lines = PlannerWorkflow.BuildRenewals(register, today, activeClients, usage.UnusedKeys);
+            var pending = PlannerWorkflow.Pending(register);
+            var missing = _allTrackingRows.Where(row => activeClients.Contains(row.Client.MetadataId))
+                .SelectMany(row => row.Summary.Licenses)
+                .Count(detail => !detail.IsUnused && PlannerWorkflow.IsRenewalWindow(DateOnly.FromDateTime(detail.License.ExpiryDate), today)
+                    && (detail.RenewalProfile is null || !pending.ContainsKey(detail.RenewalProfile.Row.Identity)
+                        && (register.FrequencyFor(detail.RenewalProfile.ClientId) == LicenseRenewalFrequency.Unspecified
+                            || PlannerCsv.Validate(detail.RenewalProfile.Row) is not null)));
+            var reminder = missing == 0 ? string.Empty
+                : $" {missing} échéance(s) sur la période sont à compléter dans le suivi des clients (fréquence ou données Planner).";
+            if (lines.Length == 0)
+            {
+                IdeoDialog.Info("Aucune licence à exporter", "Aucune licence prête à être renouvelée dans les 7 jours." + reminder);
+                return;
+            }
+
+            if (missing > 0 && !IdeoDialog.Confirm("Des licences sont à compléter",
+                $"Le CSV contiendra {lines.Length} licence(s) prête(s).{reminder}", primaryLabel: "Exporter les licences prêtes")) return;
+
+            var batch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.Now, Environment.UserName, lines);
+            var path = PlannerLicensesWindow.ChooseCsv(Window.GetWindow(this), batch);
+            if (path is null) return;
+
+            await NexusRegistryClient.PreparePlannerBatchAsync(_clientSettings, register.Revision, batch, today);
+            try { await PlannerLicensesWindow.SaveCsvAsync(path, lines); }
+            catch (Exception error)
+            {
+                throw new IOException("Le lot est enregistré. Tu peux réexporter son CSV depuis « Lots et contrôle CSV ». " + error.Message, error);
+            }
+            ScanSummaryText.Text = $"CSV créé pour {lines.Length} licence(s) · {Path.GetFileName(path)}.{reminder}";
+        }
+        catch (Exception error) { IdeoDialog.Warning("CSV Planner indisponible", error.Message); }
+        finally { IsEnabled = true; }
     }
 
     private void OpenPlanner_Click(object sender, RoutedEventArgs e)
