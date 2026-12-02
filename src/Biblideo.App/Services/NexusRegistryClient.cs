@@ -77,12 +77,12 @@ internal static class NexusRegistryClient
         return await registry.ReadPlannerAsync();
     }
 
-    public static async Task SaveClientLicenseAsync(ClientModuleContext context, long revision, PlannerLicense license)
+    public static async Task SaveClientLicenseAsync(ClientModuleContext context, long revision, PlannerLicense license, string? originalIdentity = null)
     {
         var clients = await BiblideoClientDirectory.ReadAsync(context);
         if (!clients.Any(client => client.Id == license.ClientId))
             throw new InvalidOperationException("La fiche client a changé. Actualise les clients.");
-        await Open().SaveClientLicenseAsync(revision, license);
+        await Open().SaveClientLicenseAsync(revision, license, originalIdentity);
     }
 
     public static async Task SetClientRenewalFrequencyAsync(ClientModuleContext context, long revision, Guid clientId, LicenseRenewalFrequency frequency)

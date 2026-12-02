@@ -67,6 +67,13 @@ public static class PlannerCsv
     public static bool TryDate(string value, out DateOnly date) =>
         DateOnly.TryParseExact(value.Trim(), DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
+    public static bool HasMachinePrefix(string key) => key.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+
+    public static bool CanRestoreMachinePrefix(string previousKey, string correctedKey) =>
+        !HasMachinePrefix(previousKey) && HasMachinePrefix(correctedKey)
+        && previousKey.Length > 0 && previousKey.All(Uri.IsHexDigit)
+        && string.Equals(correctedKey[2..], previousKey, StringComparison.OrdinalIgnoreCase);
+
     public static string? Validate(PlannerLicenseRow row)
     {
         if (new[] { row.Product, row.Version, row.Module, row.CompanyName, row.CompanyReference }.Any(string.IsNullOrWhiteSpace))
@@ -74,9 +81,9 @@ public static class PlannerCsv
         if (!MailAddress.TryCreate(row.ContactEmail, out var address) || address.Address != row.ContactEmail)
             return "Adresse de réception invalide.";
         if ((row.MachineKey.Length == 0) == (row.UserKey.Length == 0)
-            || row.MachineKey.Length != 0 && (!row.MachineKey.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            || row.MachineKey.Length != 0 && (!HasMachinePrefix(row.MachineKey)
                 || row.MachineKey.Length <= 2 || !row.MachineKey[2..].All(Uri.IsHexDigit))
-            || row.UserKey.StartsWith("0x", StringComparison.OrdinalIgnoreCase) || row.Key.Any(char.IsWhiteSpace))
+            || HasMachinePrefix(row.UserKey) || row.Key.Any(char.IsWhiteSpace))
             return "Une clé Machine (0x…) ou Utilisateur est requise, dans sa colonne.";
         if (!TryDate(row.ExpirationDate, out _)) return "Échéance invalide (format du CSV : MM/JJ/AAAA).";
         return null;

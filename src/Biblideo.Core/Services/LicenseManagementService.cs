@@ -105,7 +105,12 @@ public sealed partial class LicenseManagementService
         string UsageKey(ArchivedBiblideoLicense license) => unused.Contains(license.KeyId)
             ? license.KeyId : license.LegacyKeyId is { } legacy && unused.Contains(legacy) ? legacy : license.KeyId;
         var planner = (registered ?? []).ToLookup(row => row.Row.KeyId);
-        bool IsCovered(ArchivedBiblideoLicense license) => planner[license.KeyId].Any(row =>
+        var previousKeys = planner.SelectMany(group => group).Where(row => row.PreviousUserKey is not null)
+            .ToLookup(row => KeyFingerprint(row.PreviousUserKey!));
+        bool IsCovered(ArchivedBiblideoLicense license) => previousKeys[license.KeyId].Any(row =>
+            (string.IsNullOrEmpty(license.Module) || string.Equals(row.MailModule, license.Module, StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrEmpty(license.Version) || string.Equals(row.Row.Version, license.Version, StringComparison.OrdinalIgnoreCase)))
+            || planner[license.KeyId].Any(row =>
             PlannerWorkflow.Matches(row, license) || (row.MailModule.Length == 0 || string.IsNullOrEmpty(license.Module))
                 && (string.IsNullOrEmpty(license.Version) || string.Equals(row.Row.Version, license.Version, StringComparison.OrdinalIgnoreCase)));
         var mailDetails = messages.Where(message => string.IsNullOrWhiteSpace(message.Error))
@@ -122,6 +127,8 @@ public sealed partial class LicenseManagementService
             var license = new ArchivedBiblideoLicense(row.Row.KeyId, string.Empty, row.ConfirmedUntil.ToDateTime(TimeOnly.MinValue),
                 row.Row.Version, row.MailModule, KeyFingerprint(row.Row.Key, normalizeMachine: false));
             var usageId = UsageKey(license);
+            if (!unused.Contains(usageId) && row.PreviousUserKey is { } previous && unused.Contains(KeyFingerprint(previous)))
+                usageId = KeyFingerprint(previous);
             return new BiblideoLicenseDetail(license, string.Empty, unused.Contains(usageId), row.Row.Key, row.Row.Module,
                 row.Row.ContactEmail, usageId, row);
         });

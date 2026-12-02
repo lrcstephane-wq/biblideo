@@ -563,6 +563,33 @@ try
     Check(Enumerable.SequenceEqual(csvRows, rightsForPlanner.Select(right => right.Row))
           && csvBytes.Contains((byte)0xE9) && PlannerCsv.TryDate("12/07/2026", out var plannerDate) && plannerDate == baseline,
         "Le CSV Planner doit préserver les accents Windows-1252, les points-virgules cités et les dates américaines.");
+    var machineBody = "version=xx, module=2, key=0x0Ab12, date=07/12/2026";
+    var machMail = ArchivedMail("machine.msg", machineBody);
+    Check(LicenseManagementService.FindLicenseKey(machineBody, adminRight.Row.KeyId) == "0x0Ab12",
+        "La lecture d’un mail doit restituer la clé Machine complète avec son préfixe.");
+    var prefixless = adminRight with { Row = machine with { MachineKey = "", UserKey = "0ab12" } };
+    var beforeRepair = PlannerRegister.Empty with { Licenses = [prefixless, otherRight] };
+    var repaired = PlannerWorkflow.Confirm(beforeRepair, [new(licenseClient.MetadataId, machMail)]);
+    var repairedCsv = PlannerCsv.Read(PlannerCsv.Write(repaired.Select(row => new PlannerRenewal(row, baseline))));
+    Check(repaired.Length == 2 && repaired[0].PreviousUserKey == "0ab12"
+          && repairedCsv[0].MachineKey == "0x0ab12" && repairedCsv[0].UserKey == ""
+          && repairedCsv[1].MachineKey == "" && repairedCsv[1].UserKey == otherRight.Row.UserKey,
+        "Le mail du client doit rétablir et exporter la clé Machine sans modifier une vraie clé Utilisateur.");
+    Check(Enumerable.SequenceEqual(PlannerWorkflow.Confirm(beforeRepair, [new(emptyClient.MetadataId, machMail)]), beforeRepair.Licenses),
+        "Le mail d’un autre client ne doit jamais provoquer une correction de préfixe.");
+    var pendingRepair = beforeRepair with
+    {
+        Batches = [new(Guid.NewGuid(), DateTimeOffset.UtcNow, "Test", [new(prefixless, baseline.AddMonths(1))])]
+    };
+    Check(Enumerable.SequenceEqual(PlannerWorkflow.Confirm(pendingRepair, [new(licenseClient.MetadataId, machMail)]), beforeRepair.Licenses),
+        "Une clé déjà associée à un lot en attente doit garder son identité tant que le lot est ouvert.");
+    var importedCorrection = PlannerWorkflow.Merge(beforeRepair, [adminRight], prefixless.Row.Identity);
+    Check(importedCorrection.Length == 2 && importedCorrection.Any(row => row.Row.Identity == adminRight.Row.Identity && row.PreviousUserKey == "0ab12")
+          && !importedCorrection.Any(row => row.Row.Identity == prefixless.Row.Identity),
+        "Ajouter le préfixe depuis la fiche doit corriger le droit existant sans doublon.");
+    var legacyUnused = new[] { prefixless }.ToLookup(license => license.ClientId, license => license.Row.KeyId);
+    Check(PlannerWorkflow.IsUnused(repaired[0], legacyUnused),
+        "La correction du préfixe doit conserver le statut inutilisé.");
     var priorRow = machine with { ExpirationDate = "11/30/2026" };
     var previewRows = PlannerWorkflow.ReviewRows([priorRow, machine, machine, userModule]);
     Check(previewRows.Length == 2 && previewRows.All(row => row.ExpirationDate == "12/07/2026"),

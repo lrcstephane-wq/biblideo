@@ -46,7 +46,11 @@ public partial class ClientLicenseEditorWindow : Window
         ModuleBox.SelectedItem = row?.Module ?? (suggestedLabel.Length == 1 ? suggestedLabel[0] : null);
         var expiry = _existing?.ConfirmedUntil ?? (detail is not null ? DateOnly.FromDateTime(detail.License.ExpiryDate) : (DateOnly?)null);
         ExpiryBox.Text = expiry?.ToString("dd/MM/yyyy", French) ?? string.Empty;
-        KeyBox.IsReadOnly = ExpiryBox.IsReadOnly = detail is not null;
+        ExpiryBox.IsReadOnly = detail is not null;
+        var canRestorePrefix = _existing is not null && PlannerCsv.CanRestoreMachinePrefix(KeyBox.Text, "0x" + KeyBox.Text);
+        KeyBox.IsReadOnly = detail is not null && !canRestorePrefix;
+        if (canRestorePrefix)
+            KeyBox.ToolTip = "Si le mail ou le CSV de référence confirme une clé Machine, ajoute uniquement son préfixe 0x.";
         VersionBox.IsReadOnly = _existing is not null || detail?.License.Version is { Length: > 0 };
         MailModuleBox.IsReadOnly = _existing is null && detail?.License.Module is { Length: > 0 };
         ModuleBox.IsEnabled = _existing is null;
@@ -62,7 +66,7 @@ public partial class ClientLicenseEditorWindow : Window
         }
 
         var key = KeyBox.Text.Trim();
-        var machine = key.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        var machine = PlannerCsv.HasMachinePrefix(key);
         var prior = _existing?.Row;
         var row = new PlannerLicenseRow(prior?.Product ?? PlannerWorkflow.BiblideoProduct, VersionBox.Text.Trim(),
             ModuleBox.SelectedItem as string ?? string.Empty, CompanyBox.Text.Trim(), ReferenceBox.Text.Trim(),
@@ -78,7 +82,7 @@ public partial class ClientLicenseEditorWindow : Window
         SaveButton.IsEnabled = false;
         try
         {
-            await NexusRegistryClient.SaveClientLicenseAsync(_context, _revision, new(_client.MetadataId, row, expiry, MailModuleBox.Text.Trim()));
+            await NexusRegistryClient.SaveClientLicenseAsync(_context, _revision, new(_client.MetadataId, row, expiry, MailModuleBox.Text.Trim()), _existing?.Row.Identity);
             DialogResult = true;
         }
         catch (Exception exception) { ErrorText.Text = exception.Message; }

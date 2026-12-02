@@ -34,12 +34,12 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
         }
     }
 
-    public Task SaveClientLicenseAsync(long revision, PlannerLicense license) =>
+    public Task SaveClientLicenseAsync(long revision, PlannerLicense license, string? originalIdentity = null) =>
         MutateAsync(PlannerPath, ReadPlannerAsync, register =>
         {
             CheckPlannerRevision(register, revision);
-            var licenses = PlannerWorkflow.Merge(register, [license]);
-            return RecordPlannerEvent(register with { Licenses = licenses }, "fiche client", null, 1);
+            var licenses = PlannerWorkflow.Merge(register, [license], originalIdentity);
+            return RecordPlannerEvent(register with { Licenses = licenses }, originalIdentity is not null && originalIdentity != license.Row.Identity ? "correction clé Machine" : "fiche client", null, 1);
         });
 
     public Task SetClientRenewalFrequencyAsync(long revision, Guid clientId, LicenseRenewalFrequency frequency) =>
@@ -84,9 +84,11 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
         MutateAsync(PlannerPath, ReadPlannerAsync, register =>
         {
             var confirmed = PlannerWorkflow.Confirm(register, receipts);
-            var changes = confirmed.Zip(register.Licenses).Count(pair => pair.First != pair.Second);
-            return changes == 0 ? null
-                : RecordPlannerEvent(register with { Licenses = confirmed }, "retour mail", null, changes);
+            var changed = confirmed.Zip(register.Licenses).Where(pair => pair.First != pair.Second).ToArray();
+            if (changed.Length == 0) return null;
+            var corrected = changed.Any(pair => pair.First.Row.Identity != pair.Second.Row.Identity);
+            return RecordPlannerEvent(register with { Licenses = confirmed }, corrected ? "correction clé Machine et retour mail" : "retour mail",
+                null, changed.Length);
         });
 
     private static void CheckPlannerRevision(PlannerRegister register, long revision)

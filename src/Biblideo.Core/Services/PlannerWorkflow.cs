@@ -65,9 +65,10 @@ public static class PlannerWorkflow
 
     public static bool IsUnused(PlannerLicense license, ILookup<Guid, string> unused) =>
         unused[license.ClientId].Contains(license.Row.KeyId)
-        || unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(license.Row.Key, normalizeMachine: false));
+        || unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(license.Row.Key, normalizeMachine: false))
+        || license.PreviousUserKey is { } previous && unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(previous));
 
-    public static PlannerLicense[] Merge(PlannerRegister register, IReadOnlyList<PlannerLicense> approved)
+    public static PlannerLicense[] Merge(PlannerRegister register, IReadOnlyList<PlannerLicense> approved, string? originalIdentity = null)
     {
         if (approved.Count == 0 || approved.Any(row => row.ClientId == Guid.Empty || PlannerCsv.Validate(row.Row) != null)
             || approved.Select(row => row.Row.Identity).Distinct().Count() != approved.Count)
@@ -75,9 +76,25 @@ public static class PlannerWorkflow
 
         var merged = register.Licenses.ToDictionary(row => row.Row.Identity);
         var pending = Pending(register);
+        if (originalIdentity is not null && (approved.Count != 1 || !merged.ContainsKey(originalIdentity)))
+            throw new InvalidOperationException("La licence a changé. Actualise la fiche.");
         foreach (var row in approved)
         {
             var identity = row.Row.Identity;
+            if (originalIdentity is not null && originalIdentity != identity)
+            {
+                var old = merged[originalIdentity];
+                if (old.ClientId != row.ClientId || !PlannerCsv.CanRestoreMachinePrefix(old.Row.Key, row.Row.MachineKey)
+                    || (row.Row with { MachineKey = string.Empty, UserKey = old.Row.UserKey }).Identity != originalIdentity)
+                    throw new InvalidOperationException("Seul le rétablissement du préfixe 0x est possible sur cette licence.");
+                if (pending.ContainsKey(originalIdentity))
+                    throw new InvalidOperationException("Ce code figure dans un lot en attente. Annule l’attente dans « Lots et contrôle CSV » avant de le corriger.");
+                if (merged.ContainsKey(identity))
+                    throw new InvalidOperationException("Cette clé Machine existe déjà dans le suivi. Vérifie les deux fiches avant de corriger.");
+                merged.Remove(originalIdentity);
+                merged.Add(identity, row with { ConfirmedUntil = old.ConfirmedUntil, PreviousUserKey = old.Row.UserKey });
+                continue;
+            }
             if (merged.TryGetValue(identity, out var existing))
             {
                 if (existing.ClientId != row.ClientId)
@@ -85,7 +102,11 @@ public static class PlannerWorkflow
                 if (pending.ContainsKey(identity) && (row.ConfirmedUntil != existing.ConfirmedUntil
                     || (existing.Row with { ExpirationDate = row.Row.ExpirationDate }) != row.Row))
                     throw new InvalidOperationException("Annule ou termine le renouvellement en cours avant de modifier ses données d’export.");
-                merged[identity] = row with { ConfirmedUntil = existing.ConfirmedUntil > row.ConfirmedUntil ? existing.ConfirmedUntil : row.ConfirmedUntil };
+                merged[identity] = row with
+                {
+                    ConfirmedUntil = existing.ConfirmedUntil > row.ConfirmedUntil ? existing.ConfirmedUntil : row.ConfirmedUntil,
+                    PreviousUserKey = existing.PreviousUserKey
+                };
             }
             else merged.Add(identity, row);
         }
@@ -112,9 +133,11 @@ public static class PlannerWorkflow
 
     public static PlannerLicense[] Confirm(PlannerRegister register, IReadOnlyList<PlannerReceipt> receipts)
     {
-        var confirmed = register.Licenses.ToDictionary(row => row.Row.Identity);
-        var candidates = register.Licenses.ToLookup(row => row.Row.KeyId);
-        foreach (var receipt in receipts.Where(receipt => string.IsNullOrWhiteSpace(receipt.Message.Error)))
+        var readable = receipts.Where(receipt => string.IsNullOrWhiteSpace(receipt.Message.Error)).ToArray();
+        var repaired = RestoreMachinePrefixes(register, readable);
+        var confirmed = repaired.ToDictionary(row => row.Row.Identity);
+        var candidates = repaired.ToLookup(row => row.Row.KeyId);
+        foreach (var receipt in readable)
         {
             var recipients = receipt.Message.Recipients.Select(LicenseManagementService.NormalizeEmail).ToHashSet();
             foreach (var item in receipt.Message.Licenses)
@@ -130,6 +153,45 @@ public static class PlannerWorkflow
         }
         return confirmed.Values.ToArray();
     }
+
+    private static PlannerLicense[] RestoreMachinePrefixes(PlannerRegister register, PlannerReceipt[] receipts)
+    {
+        if (receipts.Length == 0) return register.Licenses;
+        var pending = Pending(register);
+        var readKeys = receipts.SelectMany(receipt => receipt.Message.Licenses.Select(item => (Receipt: receipt, Key: item)))
+            .ToLookup(item => item.Key.KeyId);
+        var repaired = register;
+        var restoredIdentities = new Dictionary<string, string>();
+        foreach (var license in register.Licenses)
+        {
+            var row = license.Row;
+            var machineKey = "0x" + row.UserKey;
+            if (row.MachineKey.Length != 0 || !PlannerCsv.CanRestoreMachinePrefix(row.UserKey, machineKey)
+                || pending.ContainsKey(row.Identity)) continue;
+
+            var corrected = license with { Row = row with { MachineKey = machineKey, UserKey = string.Empty } };
+            bool HasMatchingMail(PlannerLicense candidate) => readKeys[candidate.Row.KeyId].Any(item =>
+                item.Receipt.ClientId == license.ClientId && Matches(candidate, item.Key)
+                && item.Receipt.Message.Recipients.Any(email =>
+                    LicenseManagementService.NormalizeEmail(email) == LicenseManagementService.NormalizeEmail(row.ContactEmail)));
+            if (!HasMatchingMail(corrected) || HasMatchingMail(license)) continue;
+
+            // Une collision exige une vérification humaine. La licence existante reste disponible à l’écran.
+            try
+            {
+                repaired = repaired with { Licenses = Merge(repaired, [corrected], row.Identity) };
+                restoredIdentities.Add(row.Identity, corrected.Row.Identity);
+            }
+            catch (InvalidOperationException) { }
+        }
+        // Garder l’ordre du registre pour que la détection des modifications reste stable.
+        if (restoredIdentities.Count == 0) return register.Licenses;
+        var byIdentity = repaired.Licenses.ToDictionary(license => license.Row.Identity);
+        return register.Licenses.Select(license => byIdentity[restoredIdentities.GetValueOrDefault(license.Row.Identity, license.Row.Identity)]).ToArray();
+    }
+
+    public static bool IsMachineKeyCorrection(PlannerLicense license, PlannerLicense legacy) =>
+        license.ClientId == legacy.ClientId && license.PreviousIdentity == legacy.Row.Identity;
 
     public static PlannerLicense[] MatchReceipt(PlannerRegister register, ParsedLicenseMessage message)
     {

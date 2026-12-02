@@ -57,6 +57,14 @@ public partial class PlannerLicensesWindow : Window
             var expiry = PlannerCsv.TryDate(row.ExpirationDate, out var date) ? date : (DateOnly?)null;
             if (!registered.TryGetValue(row.Identity, out var current))
             {
+                if (row.MachineKey.Length > 2)
+                {
+                    var prefixless = (row with { MachineKey = string.Empty, UserKey = row.MachineKey[2..] }).Identity;
+                    if (registered.TryGetValue(prefixless, out var legacy)
+                        && string.Equals(row.CompanyReference, legacy.Row.CompanyReference, StringComparison.OrdinalIgnoreCase))
+                        return new ComparisonRow(row.CompanyName, row.Key, row.Module, ShowDate(expiry),
+                            ShowDate(legacy.ConfirmedUntil), "Clé Machine · rétablir le préfixe 0x sur la fiche");
+                }
                 var tracked = _trackedKeys[row.KeyId].ToArray();
                 var trackedDate = tracked.Length == 1 ? DateOnly.FromDateTime(tracked[0].License.ExpiryDate) : (DateOnly?)null;
                 var result = tracked.Length == 0 ? "Clé absente du suivi Nexus"
@@ -99,7 +107,13 @@ public partial class PlannerLicensesWindow : Window
         var actual = _register.Licenses.ToDictionary(row => row.Row.Identity, row => row.ConfirmedUntil);
         BatchGrid.ItemsSource = Enumerable.Reverse(_register.Batches).Select(batch =>
         {
-            var lines = batch.Lines.Select(line => new BatchLine(line, actual.GetValueOrDefault(line.Identity, line.License.ConfirmedUntil))).ToArray();
+            var lines = batch.Lines.Select(line =>
+            {
+                if (!actual.TryGetValue(line.Identity, out var confirmed))
+                    confirmed = _register.Licenses.FirstOrDefault(license => PlannerWorkflow.IsMachineKeyCorrection(license, line.License))
+                        ?.ConfirmedUntil ?? line.License.ConfirmedUntil;
+                return new BatchLine(line, confirmed);
+            }).ToArray();
             return new BatchView(batch, lines);
         }).ToArray();
         BatchSelection_Changed(this, null);

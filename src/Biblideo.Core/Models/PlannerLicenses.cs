@@ -30,7 +30,12 @@ public enum PlannerExportBlocker
     Pending = 4
 }
 
-public sealed record PlannerLicense(Guid ClientId, PlannerLicenseRow Row, DateOnly ConfirmedUntil, string MailModule);
+public sealed record PlannerLicense(Guid ClientId, PlannerLicenseRow Row, DateOnly ConfirmedUntil, string MailModule,
+    string? PreviousUserKey = null)
+{
+    [JsonIgnore] public string? PreviousIdentity => PreviousUserKey is null ? null
+        : (Row with { MachineKey = string.Empty, UserKey = PreviousUserKey }).Identity;
+}
 
 public sealed record PlannerRenewal(PlannerLicense License, DateOnly RequestedUntil)
 {
