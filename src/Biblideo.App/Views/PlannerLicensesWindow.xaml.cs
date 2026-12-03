@@ -47,24 +47,43 @@ public partial class PlannerLicensesWindow : Window
         });
     }
 
+    private async void CorrectMachineKeys_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (!CanEdit || _csv is not { } csv) return;
+        var corrections = PlannerWorkflow.PreviewCsvMachineKeyCorrections(_register, csv);
+        var count = corrections.Count(correction => !correction.IsPending);
+        if (count == 0) return;
+
+        if (!IdeoDialog.Confirm("Corriger les préfixes 0x",
+                $"{count} licence(s) seront rétablies en Machine selon le CSV. Le rattachement, l’échéance et le suivi seront conservés.",
+                primaryLabel: "Appliquer les corrections")) return;
+
+        await NexusRegistryClient.CorrectPlannerMachineKeysAsync(_register.Revision, csv);
+        await ReloadAsync();
+        StatusText.Text = $"{count} préfixe(s) 0x rétabli(s) dans le registre Nexus.";
+    });
+
     private void RefreshComparison()
     {
         if (_csv is null) return;
         var registered = _register.Licenses.ToDictionary(license => license.Row.Identity);
+        var corrections = PlannerWorkflow.PreviewCsvMachineKeyCorrections(_register, _csv);
+        var byMachineKey = corrections.ToDictionary(correction => correction.Corrected.Row.Identity);
+        var prefixlessIdentities = corrections.Select(correction => correction.Original.Row.Identity).ToHashSet();
+        var pendingCount = corrections.Count(correction => correction.IsPending);
+        var actionable = corrections.Length - pendingCount;
+        CorrectMachineKeysButton.IsEnabled = CanEdit && actionable > 0;
         var csvIdentities = _csv.Select(row => row.Identity).ToHashSet();
         var rows = _csv.Select(row =>
         {
             var expiry = PlannerCsv.TryDate(row.ExpirationDate, out var date) ? date : (DateOnly?)null;
             if (!registered.TryGetValue(row.Identity, out var current))
             {
-                if (row.MachineKey.Length > 2)
-                {
-                    var prefixless = (row with { MachineKey = string.Empty, UserKey = row.MachineKey[2..] }).Identity;
-                    if (registered.TryGetValue(prefixless, out var legacy)
-                        && string.Equals(row.CompanyReference, legacy.Row.CompanyReference, StringComparison.OrdinalIgnoreCase))
-                        return new ComparisonRow(row.CompanyName, row.Key, row.Module, ShowDate(expiry),
-                            ShowDate(legacy.ConfirmedUntil), "Clé Machine · rétablir le préfixe 0x sur la fiche");
-                }
+                if (byMachineKey.TryGetValue(row.Identity, out var correction))
+                    return new ComparisonRow(row.CompanyName, row.Key, row.Module, ShowDate(expiry),
+                        ShowDate(correction.Original.ConfirmedUntil), correction.IsPending
+                            ? "Préfixe 0x manquant · lot en attente"
+                            : "Préfixe 0x manquant · correction proposée");
                 var tracked = _trackedKeys[row.KeyId].ToArray();
                 var trackedDate = tracked.Length == 1 ? DateOnly.FromDateTime(tracked[0].License.ExpiryDate) : (DateOnly?)null;
                 var result = tracked.Length == 0 ? "Clé absente du suivi Nexus"
@@ -81,11 +100,13 @@ public partial class PlannerLicensesWindow : Window
                 || !string.Equals(row.CompanyName, current.Row.CompanyName, StringComparison.OrdinalIgnoreCase)) differences.Add("Société");
             return new ComparisonRow(row.CompanyName, row.Key, row.Module, ShowDate(expiry), ShowDate(current.ConfirmedUntil),
                 differences.Count == 0 ? "Concorde" : $"Écart · {string.Join(", ", differences)}");
-        }).Concat(_register.Licenses.Where(license => !csvIdentities.Contains(license.Row.Identity))
+        }).Concat(_register.Licenses.Where(license => !csvIdentities.Contains(license.Row.Identity) && !prefixlessIdentities.Contains(license.Row.Identity))
             .Select(license => new ComparisonRow(license.Row.CompanyName, license.Row.Key, license.Row.Module, "—",
                 ShowDate(license.ConfirmedUntil), "Licence Nexus absente du CSV"))).ToArray();
         ReviewGrid.ItemsSource = rows;
-        ReviewResultText.Text = $"{rows.Count(row => row.Result != "Concorde")} écart(s) ou donnée(s) à vérifier sur {rows.Length} ligne(s). Les corrections se font sur la fiche du client.";
+        var pendingText = pendingCount > 0 ? $" · {pendingCount} préfixe(s) dans un lot en attente" : string.Empty;
+        ReviewResultText.Text = $"{rows.Count(row => row.Result != "Concorde")} écart(s) sur {rows.Length} ligne(s) · "
+            + $"{actionable} préfixe(s) 0x à rétablir{pendingText}.";
     }
 
     private void FitColumns_Click(object sender, RoutedEventArgs e)

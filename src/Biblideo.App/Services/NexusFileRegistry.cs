@@ -42,6 +42,17 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
             return RecordPlannerEvent(register with { Licenses = licenses }, originalIdentity is not null && originalIdentity != license.Row.Identity ? "correction clé Machine" : "fiche client", null, 1);
         });
 
+    public Task CorrectPlannerMachineKeysAsync(long revision, PlannerLicenseRow[] csv) =>
+        MutateAsync(PlannerPath, ReadPlannerAsync, register =>
+        {
+            CheckPlannerRevision(register, revision);
+            var licenses = PlannerWorkflow.ApplyCsvMachineKeyCorrections(register, csv);
+            var previous = register.Licenses.Select(license => license.Row.Identity).ToHashSet();
+            var count = licenses.Count(license => !previous.Contains(license.Row.Identity));
+            return count == 0 ? null
+                : RecordPlannerEvent(register with { Licenses = licenses }, "correction groupée des clés Machine", null, count);
+        });
+
     public Task SetClientRenewalFrequencyAsync(long revision, Guid clientId, LicenseRenewalFrequency frequency) =>
         MutateAsync(PlannerPath, ReadPlannerAsync, register =>
         {

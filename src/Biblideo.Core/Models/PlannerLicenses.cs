@@ -37,6 +37,8 @@ public sealed record PlannerLicense(Guid ClientId, PlannerLicenseRow Row, DateOn
         : (Row with { MachineKey = string.Empty, UserKey = PreviousUserKey }).Identity;
 }
 
+public sealed record PlannerMachineKeyCorrection(PlannerLicense Original, PlannerLicense Corrected, bool IsPending);
+
 public sealed record PlannerRenewal(PlannerLicense License, DateOnly RequestedUntil)
 {
     [JsonIgnore] public string Identity => License.Row.Identity;

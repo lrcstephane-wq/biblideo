@@ -139,8 +139,10 @@
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <DockPanel Margin="0,0,0,8">
                         <Button Content="Comparer un CSV" DockPanel.Dock="Right" Click="Read_Click" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"/>
+                        <Button x:Name="CorrectMachineKeysButton" Content="Corriger les préfixes 0x" DockPanel.Dock="Right"
+                                Click="CorrectMachineKeys_Click" Margin="8,0,0,0" IsEnabled="False"/>
                         <TextBlock x:Name="ReviewResultText" VerticalAlignment="Center" TextWrapping="Wrap"
-                                   Text="Compare un CSV Planner aux licences Nexus. Les corrections se font sur la fiche du client."/>
+                                   Text="Compare le CSV Planner pour repérer les préfixes 0x manquants et vérifier les écarts."/>
                     </DockPanel>
                     <DataGrid Grid.Row="1" x:Name="ReviewGrid" AutoGenerateColumns="False" IsReadOnly="True" RowHeaderWidth="0">
                         <DataGrid.Columns>

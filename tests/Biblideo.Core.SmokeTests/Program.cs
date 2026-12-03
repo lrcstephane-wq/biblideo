@@ -590,6 +590,39 @@ try
     var legacyUnused = new[] { prefixless }.ToLookup(license => license.ClientId, license => license.Row.KeyId);
     Check(PlannerWorkflow.IsUnused(repaired[0], legacyUnused),
         "La correction du préfixe doit conserver le statut inutilisé.");
+    var secondMachine = userModule with { MachineKey = "0X00Ee04" };
+    var secondPrefixless = userRight with { Row = secondMachine with { MachineKey = "", UserKey = "00ee04" } };
+    var csvBulk = new[] { machine, machine, secondMachine, otherClientRow };
+    var bulkRegister = beforeRepair with { Licenses = [prefixless, secondPrefixless, otherRight] };
+    var previewCorrections = PlannerWorkflow.PreviewCsvMachineKeyCorrections(bulkRegister, csvBulk);
+    Check(previewCorrections.Length == 2 && previewCorrections.All(item => !item.IsPending),
+        "Le CSV doit proposer toutes les clés Machine reconnues, une fois chacune.");
+    Check(PlannerWorkflow.PreviewCsvMachineKeyCorrections(bulkRegister, [machine, prefixless.Row]).Length == 0
+          && PlannerWorkflow.PreviewCsvMachineKeyCorrections(bulkRegister, [machine with { CompanyReference = "AUTRE" }]).Length == 0
+          && PlannerWorkflow.PreviewCsvMachineKeyCorrections(bulkRegister, [machine, machine with { CompanyReference = "AUTRE" }]).Length == 0,
+        "Un droit Utilisateur explicite, une autre société ou un CSV ambigu ne doivent jamais être corrigés.");
+    var pendingBulk = bulkRegister with { Batches = pendingRepair.Batches };
+    var pendingPreview = PlannerWorkflow.PreviewCsvMachineKeyCorrections(pendingBulk, csvBulk);
+    var correctedWhenPending = PlannerWorkflow.ApplyCsvMachineKeyCorrections(pendingBulk, csvBulk);
+    Check(pendingPreview.Count(item => item.IsPending) == 1 && correctedWhenPending.Contains(prefixless)
+          && correctedWhenPending.Any(item => item.Row.MachineKey == "0X00Ee04" && item.Row.UserKey.Length == 0),
+        "Les lots en attente conservent leur ancienne clé et les autres restent corrigibles.");
+
+    var correctionRoot = Path.Combine(testRoot, "planner-correction-tests");
+    Directory.CreateDirectory(correctionRoot);
+    var correctionStorage = new NexusFileRegistry(correctionRoot, readOnly: false);
+    await correctionStorage.SaveClientLicenseAsync(0, prefixless);
+    await correctionStorage.SaveClientLicenseAsync(1, secondPrefixless);
+    await correctionStorage.SaveClientLicenseAsync(2, otherRight);
+    await correctionStorage.CorrectPlannerMachineKeysAsync(3, csvBulk);
+    await correctionStorage.CorrectPlannerMachineKeysAsync(4, csvBulk);
+    var correctedStorage = await correctionStorage.ReadPlannerAsync();
+    Check(correctedStorage.Revision == 4 && correctedStorage.Audit.Last().Count == 2
+          && correctedStorage.Licenses.Length == 3 && correctedStorage.Licenses.Contains(otherRight)
+          && correctedStorage.Licenses.All(item => item.ConfirmedUntil == baseline)
+          && correctedStorage.Licenses.Any(item => item.Row.MachineKey == "0X00Ee04" && item.Row.UserKey.Length == 0),
+        "Le registre doit appliquer toutes les corrections en une écriture et conserver les échéances et les autres licences.");
+
     var priorRow = machine with { ExpirationDate = "11/30/2026" };
     var previewRows = PlannerWorkflow.ReviewRows([priorRow, machine, machine, userModule]);
     Check(previewRows.Length == 2 && previewRows.All(row => row.ExpirationDate == "12/07/2026"),

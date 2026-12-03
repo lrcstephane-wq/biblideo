@@ -190,6 +190,54 @@ public static class PlannerWorkflow
         return register.Licenses.Select(license => byIdentity[restoredIdentities.GetValueOrDefault(license.Row.Identity, license.Row.Identity)]).ToArray();
     }
 
+    public static PlannerMachineKeyCorrection[] PreviewCsvMachineKeyCorrections(PlannerRegister register,
+        IReadOnlyList<PlannerLicenseRow> csv)
+    {
+        if (csv.Count == 0) return [];
+        var csvIdentities = csv.Select(row => row.Identity).ToHashSet();
+        var registered = register.Licenses.Select(license => license.Row.Identity).ToHashSet();
+        var pending = Pending(register);
+        var machineRows = csv.Where(row => row.MachineKey.Length > 0 && PlannerCsv.Validate(row) is null).ToArray();
+        var corrections = new List<PlannerMachineKeyCorrection>();
+        foreach (var license in register.Licenses)
+        {
+            var row = license.Row;
+            if (row.MachineKey.Length != 0 || csvIdentities.Contains(row.Identity)) continue;
+
+            var matches = machineRows.Where(reference => PlannerCsv.CanRestoreMachinePrefix(row.UserKey, reference.MachineKey)
+                && string.Equals(row.Product, reference.Product, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(row.Version, reference.Version, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(row.Module, reference.Module, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length == 0 || matches.Any(match => !string.Equals(row.CompanyReference, match.CompanyReference,
+                    StringComparison.OrdinalIgnoreCase))) continue;
+
+            var key = matches[0].MachineKey;
+            var corrected = license with { Row = row with { MachineKey = key, UserKey = string.Empty } };
+            if (registered.Contains(corrected.Row.Identity) || PlannerCsv.Validate(corrected.Row) is not null) continue;
+            if (license.MailModule.Length > 0 && register.Licenses.Any(other => other.Row.KeyId == corrected.Row.KeyId
+                && string.Equals(other.Row.Version, row.Version, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(other.MailModule, license.MailModule, StringComparison.OrdinalIgnoreCase))) continue;
+            corrections.Add(new(license, corrected, pending.ContainsKey(row.Identity)));
+        }
+
+        var ambiguousMailModules = corrections.Where(correction => correction.Original.MailModule.Length > 0)
+            .GroupBy(correction => (correction.Corrected.Row.KeyId, correction.Corrected.Row.Version.ToUpperInvariant(),
+                correction.Corrected.MailModule.ToUpperInvariant()))
+            .Where(group => group.Skip(1).Any()).SelectMany(group => group).ToHashSet();
+        return corrections.GroupBy(correction => correction.Corrected.Row.Identity)
+            .Where(group => group.Count() == 1).SelectMany(group => group)
+            .Where(correction => !ambiguousMailModules.Contains(correction)).ToArray();
+    }
+
+    public static PlannerLicense[] ApplyCsvMachineKeyCorrections(PlannerRegister register, IReadOnlyList<PlannerLicenseRow> csv)
+    {
+        var applicable = PreviewCsvMachineKeyCorrections(register, csv).Where(correction => !correction.IsPending).ToArray();
+        var current = register;
+        foreach (var correction in applicable)
+            current = current with { Licenses = Merge(current, [correction.Corrected], correction.Original.Row.Identity) };
+        return current.Licenses;
+    }
+
     public static bool IsMachineKeyCorrection(PlannerLicense license, PlannerLicense legacy) =>
         license.ClientId == legacy.ClientId && license.PreviousIdentity == legacy.Row.Identity;
 

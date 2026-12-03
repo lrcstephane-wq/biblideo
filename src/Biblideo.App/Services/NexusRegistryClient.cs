@@ -85,6 +85,9 @@ internal static class NexusRegistryClient
         await Open().SaveClientLicenseAsync(revision, license, originalIdentity);
     }
 
+    public static Task CorrectPlannerMachineKeysAsync(long revision, PlannerLicenseRow[] csv) =>
+        Open().CorrectPlannerMachineKeysAsync(revision, csv);
+
     public static async Task SetClientRenewalFrequencyAsync(ClientModuleContext context, long revision, Guid clientId, LicenseRenewalFrequency frequency)
     {
         var clients = await BiblideoClientDirectory.ReadAsync(context);
