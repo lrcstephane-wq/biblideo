@@ -75,8 +75,10 @@ public partial class ClientsView : UserControl
     private async void ClientsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (ClientsList.SelectedItem is not ClientRowViewModel row) return;
+        if ((ClientDetailsPanel.DataContext as ClientRowViewModel)?.Client.MetadataId != row.Client.MetadataId)
+            ClientDetailsScroll.ScrollToTop();
         ClientDetailsPanel.DataContext = row;
-        ClientDetailsPanel.Visibility = Visibility.Visible;
+        ClientWorkspace.Open(ClientsList, row);
         NoClientEmailText.Visibility = row.Client.Emails.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClientHistoryList.ItemsSource = ReadClientHistory(row.Client.DisplayName);
         await LoadClientLicenseSummaryAsync(row.Client);
@@ -162,8 +164,15 @@ public partial class ClientsView : UserControl
 
     private void CloseClientDetails_Click(object sender, RoutedEventArgs e)
     {
-        ClientDetailsPanel.Visibility = Visibility.Collapsed;
+        CloseClientDetails();
+        ClientsList.Focus();
+    }
+
+    private void CloseClientDetails()
+    {
+        ClientWorkspace.Close();
         ClientsList.SelectedItem = null;
+        ClientDetailsPanel.DataContext = null;
     }
 
     private async Task LoadClientsAsync()
@@ -247,8 +256,14 @@ public partial class ClientsView : UserControl
             (string.IsNullOrWhiteSpace(search) || row.DisplayName.Contains(search, StringComparison.CurrentCultureIgnoreCase) || row.FolderName.Contains(search, StringComparison.OrdinalIgnoreCase) || row.Client.Emails.Any(email => email.Contains(search, StringComparison.OrdinalIgnoreCase))) &&
             (status == "All" || status == "Subscribed" && row.DesiredSubscribed || status == "Unsubscribed" && !row.DesiredSubscribed || status == "Warning" && (!row.Client.StructureIsValid || row.Client.Emails.Count == 0) || status == "Structure" && !row.Client.StructureIsValid || status == "Email" && row.Client.Emails.Count == 0) &&
             (variant == "All" || row.Client.Variant.ToString() == variant));
+        var selectedId = (ClientsList.SelectedItem as ClientRowViewModel)?.Client.MetadataId;
         _visibleRows.Clear();
         foreach (var row in filtered) _visibleRows.Add(row);
+        if (selectedId.HasValue)
+        {
+            ClientsList.SelectedItem = _visibleRows.FirstOrDefault(row => row.Client.MetadataId == selectedId);
+            if (ClientsList.SelectedItem is null) CloseClientDetails();
+        }
         EmptyText.Visibility = _visibleRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdatePendingBar();
     }

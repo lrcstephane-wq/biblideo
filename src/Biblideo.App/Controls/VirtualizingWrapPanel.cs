@@ -164,9 +164,17 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
         if (owner is null || visual is not DependencyObject container) return rectangle;
         var index = owner.ItemContainerGenerator.IndexFromContainer(container);
         if (index < 0) return rectangle;
+        BringIndexIntoView(index);
+        var top = (index / _columns) * (ItemHeight + Spacing);
+        return new Rect(0, top, _actualItemWidth, ItemHeight);
+    }
+
+    protected override void BringIndexIntoView(int index)
+    {
+        var owner = ItemsControl.GetItemsOwner(this);
+        if (owner is null || index < 0 || index >= owner.Items.Count) return;
         var top = (index / _columns) * (ItemHeight + Spacing);
         if (top < VerticalOffset) SetVerticalOffset(top);
         else if (top + ItemHeight > VerticalOffset + ViewportHeight) SetVerticalOffset(top + ItemHeight - ViewportHeight);
-        return new Rect(0, top, _actualItemWidth, ItemHeight);
     }
 }

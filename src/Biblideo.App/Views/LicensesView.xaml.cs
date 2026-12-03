@@ -135,8 +135,14 @@ public partial class LicensesView : UserControl
 
     private void RefreshInbox()
     {
+        var selectedPath = _selectedInboxRow?.Message.FullPath;
         InboxRows.Clear();
         foreach (var row in _allInboxRows) InboxRows.Add(row);
+        if (selectedPath is not null)
+        {
+            InboxList.SelectedItem = InboxRows.FirstOrDefault(row => row.Message.FullPath == selectedPath);
+            if (InboxList.SelectedItem is null) CloseLicenseDetails();
+        }
         InboxEmptyText.Visibility = InboxRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateDispatchSummary();
     }
@@ -213,6 +219,7 @@ public partial class LicensesView : UserControl
     private void InboxList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (InboxList.SelectedItem is not LicenseInboxRowViewModel row) return;
+        var selectionChanged = _selectedInboxRow?.Message.FullPath != row.Message.FullPath;
         _selectedInboxRow = row;
         _selectedTrackingRow = null;
         LicenseDetailEyebrow.Text = "MAIL DE LICENCE";
@@ -229,12 +236,14 @@ public partial class LicensesView : UserControl
         LicenseDetailAssignButton.Visibility = Visibility.Visible;
         LicenseDetailTrashButton.Visibility = Visibility.Visible;
         LicenseDetailPlannerButton.Visibility = Visibility.Collapsed;
-        LicenseDetailsPanel.Visibility = Visibility.Visible;
+        LicenseDetailOpenButton.Content = "Ouvrir le mail";
+        ShowLicenseDetails(InboxList, row, selectionChanged);
     }
 
     private void TrackingList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (TrackingList.SelectedItem is not ClientLicenseRowViewModel row) return;
+        var selectionChanged = _selectedTrackingRow?.Client.MetadataId != row.Client.MetadataId;
         _selectedTrackingRow = row;
         _selectedInboxRow = null;
         LicenseDetailEyebrow.Text = "SUIVI CLIENT";
@@ -254,13 +263,26 @@ public partial class LicensesView : UserControl
         LicenseDetailAssignButton.Visibility = Visibility.Collapsed;
         LicenseDetailTrashButton.Visibility = Visibility.Collapsed;
         LicenseDetailPlannerButton.Visibility = row.Summary.HasUpcomingRenewal || row.Summary.State == ClientLicenseState.Expired ? Visibility.Visible : Visibility.Collapsed;
-        LicenseDetailsPanel.Visibility = Visibility.Visible;
+        LicenseDetailOpenButton.Content = "Ouvrir le dossier";
+        ShowLicenseDetails(TrackingList, row, selectionChanged);
     }
 
-    private void CloseLicenseDetails_Click(object sender, RoutedEventArgs e) => CloseLicenseDetails();
+    private void ShowLicenseDetails(ListBox list, object item, bool selectionChanged)
+    {
+        if (selectionChanged) LicenseDetailsScroll.ScrollToTop();
+        LicenseWorkspace.Open(list, item);
+    }
+
+    private void CloseLicenseDetails_Click(object sender, RoutedEventArgs e)
+    {
+        var list = _selectedInboxRow is null ? TrackingList : InboxList;
+        CloseLicenseDetails();
+        list.Focus();
+    }
+
     private void CloseLicenseDetails()
     {
-        LicenseDetailsPanel.Visibility = Visibility.Collapsed;
+        LicenseWorkspace.Close();
         InboxList.SelectedItem = null;
         TrackingList.SelectedItem = null;
         _selectedInboxRow = null;
