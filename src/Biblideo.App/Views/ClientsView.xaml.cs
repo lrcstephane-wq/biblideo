@@ -78,7 +78,7 @@ public partial class ClientsView : UserControl
         if ((ClientDetailsPanel.DataContext as ClientRowViewModel)?.Client.MetadataId != row.Client.MetadataId)
             ClientDetailsScroll.ScrollToTop();
         ClientDetailsPanel.DataContext = row;
-        ClientWorkspace.Open(ClientsList, row);
+        ClientWorkspace.Open(ClientDetailsPanel, ClientsList, row);
         NoClientEmailText.Visibility = row.Client.Emails.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClientHistoryList.ItemsSource = ReadClientHistory(row.Client.DisplayName);
         await LoadClientLicenseSummaryAsync(row.Client);
@@ -170,7 +170,7 @@ public partial class ClientsView : UserControl
 
     private void CloseClientDetails()
     {
-        ClientWorkspace.Close();
+        ClientWorkspace.Close(ClientDetailsPanel);
         ClientsList.SelectedItem = null;
         ClientDetailsPanel.DataContext = null;
     }

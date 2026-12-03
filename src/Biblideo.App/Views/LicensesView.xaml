@@ -58,7 +58,6 @@
                         ToolTip="Prépare les licences suivies des clients abonnés qui expirent dans moins de 7 jours."/><Button Content="Lots et contrôle CSV" Click="ManagePlanner_Click" Margin="0,0,8,0"/><Button Content="↗ TopSolid Web Planner" Click="OpenPlanner_Click" Margin="0,0,8,0"/><Button Content="↻ Actualiser" Click="Refresh_Click"/></WrapPanel></Border>
 
         <controls:DetailsSplitView x:Name="LicenseWorkspace" Grid.Row="2">
-            <controls:DetailsSplitView.ListContent>
                 <Grid>
                     <Grid x:Name="InboxPanel"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <Border Background="#15253A" BorderBrush="#315274" BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="0,0,0,10"><Grid><StackPanel><TextBlock Text="NOUVEAUX MAILS .MSG" Style="{StaticResource EyebrowText}"/><TextBlock Text="Les correspondances sont proposées depuis les adresses enregistrées dans Clients." Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"/></StackPanel><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="Tout cocher" Click="SelectAllInbox_Click" Margin="0,0,8,0"/><Button Content="Tout décocher" Click="UnselectAllInbox_Click"/></StackPanel></Grid></Border>
@@ -87,9 +86,7 @@
                     </Grid>
 
                 </Grid>
-            </controls:DetailsSplitView.ListContent>
-            <controls:DetailsSplitView.DetailsContent>
-                <Border Background="#162333" BorderBrush="{StaticResource BorderBrush}"
+                <Border x:Name="LicenseDetailsPanel" Grid.Column="2" Visibility="Collapsed" Background="#162333" BorderBrush="{StaticResource BorderBrush}"
                         BorderThickness="1" CornerRadius="14">
                     <Grid><Grid.RowDefinitions><RowDefinition Height="64"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <Border Background="{StaticResource HeaderBrush}" CornerRadius="14,14,0,0" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
@@ -127,7 +124,6 @@
                         <Border Grid.Row="2" Background="#141F2D" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" CornerRadius="0,0,14,14" Padding="10"><WrapPanel HorizontalAlignment="Right"><Button x:Name="LicenseDetailOpenButton" Content="Ouvrir le mail" Click="DetailOpen_Click" Margin="4"/><Button x:Name="LicenseDetailAssignButton" Content="Associer" Click="DetailAssign_Click" Margin="4"/><Button x:Name="LicenseDetailTrashButton" Content="🗑 Corbeille" Click="DetailTrash_Click" Margin="4" Foreground="#EF9A9A"/><Button x:Name="LicenseDetailPlannerButton" Content="↗ Renouveler" Style="{StaticResource PrimaryButton}" Click="OpenPlanner_Click" Margin="4" Visibility="Collapsed"/></WrapPanel></Border>
                     </Grid>
                 </Border>
-            </controls:DetailsSplitView.DetailsContent>
         </controls:DetailsSplitView>
     </Grid>
 </UserControl>

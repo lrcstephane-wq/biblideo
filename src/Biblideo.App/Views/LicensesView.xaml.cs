@@ -270,7 +270,7 @@ public partial class LicensesView : UserControl
     private void ShowLicenseDetails(ListBox list, object item, bool selectionChanged)
     {
         if (selectionChanged) LicenseDetailsScroll.ScrollToTop();
-        LicenseWorkspace.Open(list, item);
+        LicenseWorkspace.Open(LicenseDetailsPanel, list, item);
     }
 
     private void CloseLicenseDetails_Click(object sender, RoutedEventArgs e)
@@ -282,7 +282,7 @@ public partial class LicensesView : UserControl
 
     private void CloseLicenseDetails()
     {
-        LicenseWorkspace.Close();
+        LicenseWorkspace.Close(LicenseDetailsPanel);
         InboxList.SelectedItem = null;
         TrackingList.SelectedItem = null;
         _selectedInboxRow = null;

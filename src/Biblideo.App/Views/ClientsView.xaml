@@ -75,15 +75,12 @@
         <Border x:Name="PendingBar" Grid.Row="3" Background="#1B3B5E" BorderBrush="#397AC0" BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="0,12,0,0" Visibility="Collapsed"><Grid><StackPanel VerticalAlignment="Center"><TextBlock x:Name="PendingTitle" FontWeight="SemiBold"/><TextBlock Text="Les dossiers ne seront renommés qu’après validation." Foreground="#AFC7E3" FontSize="10" Margin="0,3,0,0"/></StackPanel><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="Annuler les changements" Click="CancelPending_Click" Margin="0,0,8,0"/><Button Content="Appliquer les modifications" Style="{StaticResource PrimaryButton}" Click="ApplyPending_Click"/></StackPanel></Grid></Border>
 
         <controls:DetailsSplitView x:Name="ClientWorkspace" Grid.Row="2">
-            <controls:DetailsSplitView.ListContent>
                 <Border Style="{StaticResource ModernPanel}" Padding="8">
                     <Grid><TextBlock x:Name="EmptyText" Text="Aucun client ne correspond aux filtres." Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                         <ListBox x:Name="ClientsList" ItemsSource="{Binding}" SelectionChanged="ClientsList_SelectionChanged" ItemContainerStyle="{StaticResource ClientListItemStyle}" ItemTemplate="{StaticResource ClientListTemplate}" ItemsPanel="{StaticResource ClientListItemsPanel}" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"/>
                     </Grid>
                 </Border>
-            </controls:DetailsSplitView.ListContent>
-            <controls:DetailsSplitView.DetailsContent>
-                <Border x:Name="ClientDetailsPanel" Background="#162333" BorderBrush="{StaticResource BorderBrush}"
+                <Border x:Name="ClientDetailsPanel" Grid.Column="2" Visibility="Collapsed" Background="#162333" BorderBrush="{StaticResource BorderBrush}"
                         BorderThickness="1" CornerRadius="14">
                     <Grid><Grid.RowDefinitions><RowDefinition Height="64"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <Border Background="{StaticResource HeaderBrush}" CornerRadius="14,14,0,0" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
@@ -130,7 +127,6 @@
                         <Border Grid.Row="2" Background="#141F2D" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" CornerRadius="0,0,14,14" Padding="10"><WrapPanel HorizontalAlignment="Right"><Button Content="▣ Ouvrir" ToolTip="Ouvrir le dossier client" Tag="{Binding}" Click="OpenFolder_Click" Margin="4"/><Button Content="✎ Modifier" ToolTip="Modifier la fiche client" Tag="{Binding}" Click="EditClient_Click" Margin="4"/><Button Content="🗃 Archiver" ToolTip="Archiver ou retirer le client" Tag="{Binding}" Click="RemoveClient_Click" Margin="4" Foreground="{StaticResource WarningBrush}"/></WrapPanel></Border>
                     </Grid>
                 </Border>
-            </controls:DetailsSplitView.DetailsContent>
         </controls:DetailsSplitView>
     </Grid>
 </UserControl>
