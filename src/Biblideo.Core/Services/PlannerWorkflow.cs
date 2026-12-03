@@ -69,6 +69,11 @@ public static class PlannerWorkflow
         || unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(license.Row.Key, normalizeMachine: false))
         || license.PreviousUserKey is { } previous && unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(previous));
 
+    public static string? ValidateRenewalExport(PlannerRenewal line) =>
+        line.RequestedUntil <= line.License.ConfirmedUntil
+            ? "La nouvelle échéance doit être postérieure à l’échéance actuelle."
+            : PlannerCsv.Validate(line.License.Row);
+
     public static PlannerLicense LinkArchivedKey(PlannerLicense license, string archivedKey)
     {
         if (license.Row.KeyId == LicenseManagementService.KeyFingerprint(archivedKey)) return license;
@@ -149,17 +154,18 @@ public static class PlannerWorkflow
         var repaired = RestoreMachinePrefixes(register, readable);
         var confirmed = repaired.ToDictionary(row => row.Row.Identity);
         var candidates = repaired.ToLookup(row => row.Row.KeyId);
+        var exportAddresses = ReceiptExportAddresses(register);
         foreach (var receipt in readable)
         {
             var recipients = receipt.Message.Recipients.Select(LicenseManagementService.NormalizeEmail).ToHashSet();
             foreach (var item in receipt.Message.Licenses)
             {
+                var date = DateOnly.FromDateTime(item.ExpiryDate);
                 var matching = candidates[item.KeyId].Where(row => Matches(row, item)
-                    && recipients.Contains(LicenseManagementService.NormalizeEmail(row.Row.ContactEmail))
-                    && (receipt.ClientId is null || receipt.ClientId == row.ClientId)).ToArray();
+                    && (receipt.ClientId is null || receipt.ClientId == row.ClientId)
+                    && FindReceiptAddress(row, date, recipients, exportAddresses) is not null).ToArray();
                 if (matching.Length != 1) continue;
                 var row = confirmed[matching[0].Row.Identity];
-                var date = DateOnly.FromDateTime(item.ExpiryDate);
                 if (date > row.ConfirmedUntil) confirmed[row.Row.Identity] = row with { ConfirmedUntil = date };
             }
         }
@@ -301,15 +307,33 @@ public static class PlannerWorkflow
     {
         if (message.Licenses.Count == 0 || !string.IsNullOrWhiteSpace(message.Error)) return [];
         var recipients = message.Recipients.Select(LicenseManagementService.NormalizeEmail).ToHashSet();
+        var exportAddresses = ReceiptExportAddresses(register);
         var result = new List<PlannerLicense>();
         foreach (var item in message.Licenses)
         {
-            var candidates = register.Licenses.Where(row => Matches(row, item)
-                && recipients.Contains(LicenseManagementService.NormalizeEmail(row.Row.ContactEmail))).Take(2).ToArray();
+            var date = DateOnly.FromDateTime(item.ExpiryDate);
+            var candidates = register.Licenses.Where(row => Matches(row, item))
+                .Select(row => (Row: row, Address: FindReceiptAddress(row, date, recipients, exportAddresses)))
+                .Where(match => match.Address is not null).Take(2).ToArray();
             if (candidates.Length != 1) return [];
-            result.Add(candidates[0]);
+            var match = candidates[0];
+            result.Add(match.Row with { Row = match.Row.Row with { ContactEmail = match.Address! } });
         }
         return result.Distinct().ToArray();
+    }
+
+    private static ILookup<(Guid Client, string Identity, DateOnly Expiry), string> ReceiptExportAddresses(PlannerRegister register) =>
+        register.Batches.Where(batch => !batch.Cancelled)
+            .SelectMany(batch => batch.Lines)
+            .ToLookup(line => (line.License.ClientId, line.Identity, line.RequestedUntil), line => line.License.Row.ContactEmail);
+
+    private static string? FindReceiptAddress(PlannerLicense license, DateOnly expiry, IReadOnlySet<string> recipients,
+        ILookup<(Guid Client, string Identity, DateOnly Expiry), string> exportAddresses)
+    {
+        var registeredAddress = license.Row.ContactEmail;
+        if (recipients.Contains(LicenseManagementService.NormalizeEmail(registeredAddress))) return registeredAddress;
+        return exportAddresses[(license.ClientId, license.Row.Identity, expiry)]
+            .FirstOrDefault(address => recipients.Contains(LicenseManagementService.NormalizeEmail(address)));
     }
 
     public static bool Matches(PlannerLicense row, ArchivedBiblideoLicense item) =>

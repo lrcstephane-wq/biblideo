@@ -1,0 +1,60 @@
+<Window x:Class="Biblideo.App.Views.PlannerExportPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Aperçu du CSV TopSolid Planner" Width="1140" Height="620" MinWidth="780" MinHeight="460"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource BackgroundBrush}" Foreground="{StaticResource TextBrush}"
+        Icon="/Biblideo;component/Assets/ideo-mark.png">
+    <Window.Resources>
+        <ResourceDictionary Source="../Themes/PlannerGrid.xaml"/>
+    </Window.Resources>
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,12">
+            <TextBlock Text="Renouvellements à exporter" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock Text="Décoche les lignes à reporter. Double-clique sur une nouvelle échéance ou un destinataire pour les modifier dans ce lot."
+                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+            <TextBlock x:Name="BlockedText" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+            <DockPanel Margin="0,10,0,0" LastChildFill="False">
+                <TextBlock x:Name="SelectionText" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="ReviewBlockedButton" Content="Voir les licences à compléter" Margin="0,0,8,0" Click="ReviewBlocked_Click" Visibility="Collapsed"/>
+                    <Button Content="Tout cocher" Margin="0,0,8,0" Click="SelectAll_Click"/>
+                    <Button Content="Tout décocher" Click="DeselectAll_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+        <DataGrid x:Name="PreviewGrid" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
+                  CanUserDeleteRows="False" SelectionMode="Single" SelectionUnit="CellOrRowHeader"
+                  ScrollViewer.HorizontalScrollBarVisibility="Auto" EnableRowVirtualization="True">
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Header="Inclure" Width="84" SortMemberPath="Included">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding Included, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{Binding Company}"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Client" Binding="{Binding Company}" IsReadOnly="True" Width="*" MinWidth="130" ElementStyle="{StaticResource PlannerCellText}"/>
+                <DataGridTextColumn Header="Clé" Binding="{Binding Key}" IsReadOnly="True" Width="120" MinWidth="100" ElementStyle="{StaticResource PlannerCellText}"/>
+                <DataGridTextColumn Header="Module" Binding="{Binding Module}" IsReadOnly="True" Width="145" MinWidth="115" ElementStyle="{StaticResource PlannerCellText}"/>
+                <DataGridTextColumn Header="Échéance actuelle" Binding="{Binding CurrentExpiry, StringFormat=dd/MM/yyyy}" IsReadOnly="True" Width="138"/>
+                <DataGridTextColumn Header="Nouvelle échéance ✎" Binding="{Binding NewExpiry, UpdateSourceTrigger=PropertyChanged}" Width="160"/>
+                <DataGridTextColumn Header="Destinataire ✎" Binding="{Binding ContactEmail, UpdateSourceTrigger=PropertyChanged}" Width="2*" MinWidth="170"
+                                    ElementStyle="{StaticResource PlannerCellText}"/>
+            </DataGrid.Columns>
+        </DataGrid>
+        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                <Button Content="Annuler" IsCancel="True" Margin="0,0,8,0"/>
+                <Button x:Name="ValidateButton" Content="Valider et choisir l’emplacement" Style="{StaticResource PrimaryButton}" Click="Validate_Click"/>
+            </StackPanel>
+            <TextBlock x:Name="ErrorText" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap" Margin="0,0,12,0" VerticalAlignment="Center"/>
+        </DockPanel>
+    </Grid>
+</Window>

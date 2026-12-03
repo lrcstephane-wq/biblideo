@@ -415,26 +415,26 @@ public partial class LicensesView : UserControl
                 return;
             }
 
-            if (blocked.Length > 0 && !IdeoDialog.Confirm("Certaines licences sont à compléter",
-                $"Le CSV contiendra {lines.Length} licence(s) prête(s).{reminder}", primaryLabel: "Exporter les licences prêtes",
-                secondaryLabel: "Revoir les licences"))
+            var owner = Window.GetWindow(this);
+            var preview = new PlannerExportPreviewWindow(lines, blocked.Length) { Owner = owner };
+            if (preview.ShowDialog() != true)
             {
-                ShowPlannerSetup();
+                if (preview.ReviewBlocked) ShowPlannerSetup();
                 return;
             }
 
-            var batch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.Now, Environment.UserName, lines);
-            var path = PlannerLicensesWindow.ChooseCsv(Window.GetWindow(this), batch);
+            var batch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.Now, Environment.UserName, preview.ExportLines);
+            var path = PlannerLicensesWindow.ChooseCsv(owner, batch);
             if (path is null) return;
 
-            await NexusRegistryClient.PreparePlannerBatchAsync(_clientSettings, register.Revision, batch, today);
-            try { await PlannerLicensesWindow.SaveCsvAsync(path, lines); }
+            await NexusRegistryClient.PreparePlannerBatchAsync(_clientSettings, register.Revision, batch, DateOnly.FromDateTime(DateTime.Today));
+            try { await PlannerLicensesWindow.SaveCsvAsync(path, batch.Lines); }
             catch (Exception error)
             {
                 throw new IOException("Le lot est enregistré. Tu peux réexporter son CSV depuis « Lots et contrôle CSV ». " + error.Message, error);
             }
             await LoadAsync();
-            ScanSummaryText.Text = $"CSV créé pour {lines.Length} licence(s) · {Path.GetFileName(path)}."
+            ScanSummaryText.Text = $"CSV créé pour {batch.Lines.Length} licence(s) · {Path.GetFileName(path)}."
                 + (blocked.Length > 0 ? $" · {blocked.Length} à compléter" : string.Empty);
         }
         catch (Exception error) { IdeoDialog.Warning("CSV Planner indisponible", error.Message); }

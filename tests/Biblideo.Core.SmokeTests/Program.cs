@@ -492,9 +492,9 @@ try
         FullPath = restoredPath, Variant = ClientLibraryVariant.EP, IsSubscribed = true,
         Emails = ["licence@example.invalid"]
     };
-    ParsedLicenseMessage ArchivedMail(string path, string body, string? error = null) => new()
+    ParsedLicenseMessage ArchivedMail(string path, string body, string? error = null, string recipient = "LICENCE@EXAMPLE.INVALID") => new()
     {
-        FullPath = path, FileName = Path.GetFileName(path), Recipients = ["LICENCE@EXAMPLE.INVALID"],
+        FullPath = path, FileName = Path.GetFileName(path), Recipients = [recipient],
         ExpiryDate = LicenseManagementService.ParseExpiryDate(body), Licenses = LicenseManagementService.ParseLicenses(body), Error = error
     };
     const string firstKey = "Alpha-Test-01";
@@ -705,10 +705,10 @@ try
     {
         var wrongDates = plannerBatch with
         {
-            Lines = due.Select(line => line with { RequestedUntil = line.RequestedUntil.AddDays(1) }).ToArray()
+            Lines = due.Select(line => line with { RequestedUntil = line.License.ConfirmedUntil }).ToArray()
         };
         await plannerStorage.PreparePlannerBatchAsync(plannerRegister.Revision, wrongDates, baseline.AddDays(-6), subscribers);
-        Check(false, "Un lot dont la date diffère de la fréquence client doit être refusé.");
+        Check(false, "Une échéance qui ne prolonge pas le droit doit être refusée.");
     }
     catch (InvalidOperationException)
     {
@@ -747,6 +747,29 @@ try
     var cancelled = await plannerStorage.ReadPlannerAsync();
     Check(cancelled.Batches.Single().Cancelled && PlannerWorkflow.Pending(cancelled).Count == 0
           && cancelled.Audit.Length == 8, "Annuler l’attente conserve le lot et le journal sans retirer un droit confirmé.");
+
+    const string exportAddress = "lot@example.invalid";
+    var changedExpiry = desired.AddDays(7);
+    var editedRight = userRight with { Row = userRight.Row with { ContactEmail = exportAddress } };
+    var partialBatch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.UtcNow, "Test", [new(editedRight, changedExpiry)]);
+    await plannerStorage.PreparePlannerBatchAsync(cancelled.Revision, partialBatch, baseline.AddDays(-6), ids);
+    var afterPartialExport = await plannerStorage.ReadPlannerAsync();
+    var editedCsv = PlannerCsv.Read(PlannerCsv.Write(afterPartialExport.Batches.Last().Lines)).Single();
+    Check(editedCsv.ContactEmail == exportAddress && PlannerCsv.TryDate(editedCsv.ExpirationDate, out var exportedExpiry)
+          && exportedExpiry == changedExpiry && PlannerWorkflow.Pending(afterPartialExport).Count == 1
+          && PlannerWorkflow.BuildRenewals(afterPartialExport, baseline, ids, noUnusedKeys).Single().License == otherRight,
+        "Un lot partiel doit exporter les valeurs ajustées et laisser les droits décochés éligibles.");
+    var wrongExportReceipt = ArchivedMail("other-date.msg", $"version=xx, module=1, key=0x0ab12, date={desired:dd/MM/yyyy}", recipient: exportAddress);
+    var editedReceipt = ArchivedMail("edited-export.msg", $"version=xx, module=1, key=0x0ab12, date={changedExpiry:dd/MM/yyyy}", recipient: exportAddress);
+    await plannerStorage.ConfirmPlannerAsync([new(null, wrongExportReceipt)]);
+    Check((await plannerStorage.ReadPlannerAsync()).Revision == afterPartialExport.Revision,
+        "Une adresse de lot ne doit confirmer que l’échéance demandée.");
+    await plannerStorage.ConfirmPlannerAsync([new(null, editedReceipt)]);
+    var afterEditedReceipt = await plannerStorage.ReadPlannerAsync();
+    var confirmedEditedRight = afterEditedReceipt.Licenses.Single(right => right.Row.Identity == userRight.Row.Identity);
+    Check(confirmedEditedRight.ConfirmedUntil == changedExpiry && confirmedEditedRight.Row.ContactEmail == userRight.Row.ContactEmail
+          && PlannerWorkflow.MatchReceipt(afterEditedReceipt, editedReceipt).Single().Row.ContactEmail == exportAddress,
+        "Le retour à l’adresse ponctuelle doit confirmer la bonne échéance et rester identifiable dans la boîte d’arrivée.");
 
     File.WriteAllText(incoming.FullPath, "contenu msg de test");
     var licenseDestination = Path.Combine(restoredPath, "01_Licence_Biblideo");

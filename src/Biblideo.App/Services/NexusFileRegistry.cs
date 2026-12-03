@@ -71,11 +71,15 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
         {
             CheckPlannerRevision(register, revision);
             var unused = await ReadUnusedBiblideoKeysAsync();
-            var allowed = PlannerWorkflow.BuildRenewals(register, today, clients, unused).ToDictionary(row => row.Identity);
-            if (batch.Lines.Length == 0 || batch.Lines.Length != allowed.Count
+            var allowed = PlannerWorkflow.BuildRenewals(register, today, clients, unused).ToDictionary(row => row.Identity, row => row.License);
+            if (batch.Lines.Length == 0 || batch.Cancelled || register.Batches.Any(previous => previous.Id == batch.Id)
                 || batch.Lines.Select(row => row.Identity).Distinct().Count() != batch.Lines.Length
-                || batch.Lines.Any(line => !allowed.TryGetValue(line.Identity, out var current) || current != line))
+                || batch.Lines.Any(line => !allowed.TryGetValue(line.Identity, out var current)
+                    || (line.License with { Row = line.License.Row with { ContactEmail = current.Row.ContactEmail } }) != current))
                 throw new InvalidOperationException("Les licences à renouveler ont changé. Actualise avant de générer le CSV.");
+            foreach (var line in batch.Lines)
+                if (PlannerWorkflow.ValidateRenewalExport(line) is { } error)
+                    throw new InvalidOperationException(error);
             _ = PlannerCsv.Write(batch.Lines);
             return RecordPlannerEvent(register with { Batches = [.. register.Batches, batch] }, "lot préparé", batch.Id, batch.Lines.Length);
         });
