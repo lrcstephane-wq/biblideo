@@ -1,0 +1,51 @@
+name: Publication Idéo Nexus 1.8.5
+
+on:
+  push:
+    branches: ["codex/publish-nexus-1.8.5"]
+    paths: [".github/workflows/publish-nexus-1.8.5.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-nexus-1.8.5
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Récupérer le code de la version
+        uses: actions/checkout@v4
+        with:
+          ref: "a6d4cb69048a771b0ddc64926e43ba295b36e7dc"
+          persist-credentials: false
+
+      - name: Installer .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compiler et lancer les tests métier
+        shell: pwsh
+        run: |
+          dotnet build Biblideo.sln -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/Biblideo.Core.SmokeTests -c Release --no-build
+
+      - name: Générer l’exécutable Windows
+        run: dotnet publish src/Biblideo.App -c Release -r win-x64 --self-contained true -p:NexusPreview=false -p:Version=1.8.5 -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o publish
+
+      - name: Publier Idéo Nexus
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: pwsh
+        run: |
+          $binary = Join-Path $PWD 'publish/Biblideo.exe'
+          if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Biblideo.exe manquant.' }
+          $notes = @'
+          - Biblidéo : le contrôle CSV propose une correction groupée des préfixes 0x pour les clés Machine reconnues dans le CSV Planner.
+          - Biblidéo : le rapprochement vérifie la référence société, le produit, la version et le module. Les correspondances ambiguës et les lots en attente sont exclus de la correction.
+          '@
+          gh release create v1.8.5 "$binary" --target "a6d4cb69048a771b0ddc64926e43ba295b36e7dc" --latest --title "Idéo Nexus 1.8.5" --notes "$notes"
