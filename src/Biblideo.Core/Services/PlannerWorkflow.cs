@@ -69,6 +69,14 @@ public static class PlannerWorkflow
         || unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(license.Row.Key, normalizeMachine: false))
         || license.PreviousUserKey is { } previous && unused[license.ClientId].Contains(LicenseManagementService.KeyFingerprint(previous));
 
+    public static PlannerLicense LinkArchivedKey(PlannerLicense license, string archivedKey)
+    {
+        if (license.Row.KeyId == LicenseManagementService.KeyFingerprint(archivedKey)) return license;
+        if (!PlannerCsv.CanRestoreMachinePrefix(archivedKey, license.Row.MachineKey))
+            throw new InvalidOperationException("Pour corriger cette clé, ajoute 0x en conservant le reste du code.");
+        return license with { PreviousUserKey = archivedKey };
+    }
+
     public static PlannerLicense[] Merge(PlannerRegister register, IReadOnlyList<PlannerLicense> approved, string? originalIdentity = null)
     {
         if (approved.Count == 0 || approved.Any(row => row.ClientId == Guid.Empty || PlannerCsv.Validate(row.Row) != null)
@@ -100,13 +108,16 @@ public static class PlannerWorkflow
             {
                 if (existing.ClientId != row.ClientId)
                     throw new InvalidOperationException("Une licence existe déjà pour une autre fiche client.");
+                if (row.PreviousUserKey is not null && (existing.MailModule != row.MailModule
+                    || existing.PreviousUserKey is not null && existing.PreviousUserKey != row.PreviousUserKey))
+                    throw new InvalidOperationException("Cette clé Machine est déjà associée à un autre droit. Vérifie les deux licences.");
                 if (pending.ContainsKey(identity) && (row.ConfirmedUntil != existing.ConfirmedUntil
                     || (existing.Row with { ExpirationDate = row.Row.ExpirationDate }) != row.Row))
                     throw new InvalidOperationException("Annule ou termine le renouvellement en cours avant de modifier ses données d’export.");
                 merged[identity] = row with
                 {
                     ConfirmedUntil = existing.ConfirmedUntil > row.ConfirmedUntil ? existing.ConfirmedUntil : row.ConfirmedUntil,
-                    PreviousUserKey = existing.PreviousUserKey
+                    PreviousUserKey = existing.PreviousUserKey ?? row.PreviousUserKey
                 };
             }
             else merged.Add(identity, row);

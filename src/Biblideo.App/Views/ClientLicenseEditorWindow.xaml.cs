@@ -12,6 +12,7 @@ public partial class ClientLicenseEditorWindow : Window
     private readonly ClientModuleContext _context;
     private readonly ClientRecord _client;
     private readonly PlannerLicense? _existing;
+    private readonly string? _archivedKey;
     private readonly long _revision;
 
     internal ClientLicenseEditorWindow(ClientModuleContext context, ClientRecord client, PlannerRegister register,
@@ -24,6 +25,7 @@ public partial class ClientLicenseEditorWindow : Window
             ? register.Licenses.FirstOrDefault(row => row.ClientId == client.MetadataId && row.Row.Identity == profile.Row.Identity)
               ?? throw new InvalidOperationException("La licence a changé. Actualise la fiche.")
             : null;
+        _archivedKey = _existing is null && detail is not null ? key : null;
         InitializeComponent();
         SourceInitialized += (_, _) => WindowAppearance.ApplyDarkTitleBar(this);
         ClientNameText.Text = client.DisplayName;
@@ -47,10 +49,9 @@ public partial class ClientLicenseEditorWindow : Window
         var expiry = _existing?.ConfirmedUntil ?? (detail is not null ? DateOnly.FromDateTime(detail.License.ExpiryDate) : (DateOnly?)null);
         ExpiryBox.Text = expiry?.ToString("dd/MM/yyyy", French) ?? string.Empty;
         ExpiryBox.IsReadOnly = detail is not null;
-        var canRestorePrefix = _existing is not null && PlannerCsv.CanRestoreMachinePrefix(KeyBox.Text, "0x" + KeyBox.Text);
+        var canRestorePrefix = detail is not null && PlannerCsv.CanRestoreMachinePrefix(KeyBox.Text, "0x" + KeyBox.Text);
         KeyBox.IsReadOnly = detail is not null && !canRestorePrefix;
-        if (canRestorePrefix)
-            KeyBox.ToolTip = "Si le mail ou le CSV de référence confirme une clé Machine, ajoute uniquement son préfixe 0x.";
+        KeyHint.Visibility = canRestorePrefix ? Visibility.Visible : Visibility.Collapsed;
         VersionBox.IsReadOnly = _existing is not null || detail?.License.Version is { Length: > 0 };
         MailModuleBox.IsReadOnly = _existing is null && detail?.License.Module is { Length: > 0 };
         ModuleBox.IsEnabled = _existing is null;
@@ -82,7 +83,10 @@ public partial class ClientLicenseEditorWindow : Window
         SaveButton.IsEnabled = false;
         try
         {
-            await NexusRegistryClient.SaveClientLicenseAsync(_context, _revision, new(_client.MetadataId, row, expiry, MailModuleBox.Text.Trim()), _existing?.Row.Identity);
+            var license = new PlannerLicense(_client.MetadataId, row, expiry, MailModuleBox.Text.Trim());
+            if (_archivedKey is not null)
+                license = PlannerWorkflow.LinkArchivedKey(license, _archivedKey);
+            await NexusRegistryClient.SaveClientLicenseAsync(_context, _revision, license, _existing?.Row.Identity);
             DialogResult = true;
         }
         catch (Exception exception) { ErrorText.Text = exception.Message; }

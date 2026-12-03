@@ -19,7 +19,9 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
                 <TextBlock Text="Clé machine (0x…) ou utilisateur"/>
-                <TextBox x:Name="KeyBox" Margin="0,4,0,10"/>
+                <TextBox x:Name="KeyBox" Margin="0,4,0,4"/>
+                <TextBlock x:Name="KeyHint" Text="Pour corriger une clé machine, ajoute 0x devant le code existant."
+                           Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                 <TextBlock Text="Société dans le Planner"/>
                 <TextBox x:Name="CompanyBox" Margin="0,4,0,10"/>
                 <TextBlock Text="Référence société dans le Planner"/>

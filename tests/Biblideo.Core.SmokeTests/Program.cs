@@ -630,6 +630,15 @@ try
     };
     var bareArchive = ArchivedMail("archive-sans-prefixe.msg", "version=xx, module=2, key=0ab12, date=07/12/2026");
     var archivedDetail = new BiblideoLicenseDetail(bareArchive.Licenses.Single(), bareArchive.FullPath, false);
+    var linkedArchive = PlannerWorkflow.LinkArchivedKey(adminRight, "0ab12");
+    var archiveRegister = PlannerRegister.Empty with { Licenses = PlannerWorkflow.Merge(PlannerRegister.Empty, [linkedArchive]) };
+    var linkedSummary = licenseService.Summarize(licenseClient, [bareArchive], baseline.ToDateTime(TimeOnly.MinValue), 7,
+        [archivedDetail.License.KeyId], archiveRegister.Licenses);
+    var linkedCsv = PlannerCsv.Read(PlannerCsv.Write([new(archiveRegister.Licenses.Single(), desired)])).Single();
+    Check(linkedSummary.Licenses is [{ Key: "0x0ab12", IsUnused: true }]
+          && linkedSummary.Licenses.Single().License.ExpiryDate == baseline.ToDateTime(TimeOnly.MinValue)
+          && linkedCsv.MachineKey == "0x0ab12" && linkedCsv.UserKey.Length == 0,
+        "Corriger manuellement une clé provenant d’un mail doit exporter le 0x sans doublon et conserver l’échéance et le statut inutilisé.");
     var trackedForCsv = new[] { (Client: licenseClient, Detail: archivedDetail) }.ToLookup(item => item.Detail.License.KeyId);
     var found = PlannerWorkflow.FindTrackedCsvLicenses(comparisonRow, PlannerRegister.Empty, trackedForCsv,
         allowPrefixless: true, out var foundWithoutPrefix, out _);

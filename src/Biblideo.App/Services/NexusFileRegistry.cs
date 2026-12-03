@@ -39,7 +39,8 @@ internal sealed class NexusFileRegistry(string root, bool readOnly, string? publ
         {
             CheckPlannerRevision(register, revision);
             var licenses = PlannerWorkflow.Merge(register, [license], originalIdentity);
-            return RecordPlannerEvent(register with { Licenses = licenses }, originalIdentity is not null && originalIdentity != license.Row.Identity ? "correction clé Machine" : "fiche client", null, 1);
+            var corrected = license.PreviousUserKey is not null || originalIdentity is not null && originalIdentity != license.Row.Identity;
+            return RecordPlannerEvent(register with { Licenses = licenses }, corrected ? "correction clé Machine" : "fiche client", null, 1);
         });
 
     public Task CorrectPlannerMachineKeysAsync(long revision, PlannerLicenseRow[] csv) =>
