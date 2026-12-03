@@ -11,14 +11,15 @@ namespace Biblideo.App.Views;
 
 public partial class PlannerLicensesWindow : Window
 {
-    private readonly ILookup<string, BiblideoLicenseDetail> _trackedKeys;
+    private readonly ILookup<string, (ClientRecord Client, BiblideoLicenseDetail Detail)> _trackedKeys;
     private PlannerRegister _register = PlannerRegister.Empty;
     private bool CanEdit { get; set; }
     private PlannerLicenseRow[]? _csv;
 
     internal PlannerLicensesWindow(IEnumerable<ClientLicenseSummary> clients)
     {
-        _trackedKeys = clients.SelectMany(summary => summary.Licenses).ToLookup(detail => detail.License.KeyId);
+        _trackedKeys = clients.SelectMany(summary => summary.Licenses.Select(detail => (summary.Client, Detail: detail)))
+            .ToLookup(item => item.Detail.License.KeyId);
         InitializeComponent();
         SourceInitialized += (_, _) => WindowAppearance.ApplyDarkTitleBar(this);
         Loaded += async (_, _) => await RunAsync(ReloadAsync);
@@ -84,12 +85,21 @@ public partial class PlannerLicensesWindow : Window
                         ShowDate(correction.Original.ConfirmedUntil), correction.IsPending
                             ? "Préfixe 0x manquant · lot en attente"
                             : "Préfixe 0x manquant · correction proposée");
-                var tracked = _trackedKeys[row.KeyId].ToArray();
+                var explicitUserKey = row.MachineKey.Length > 2
+                    && csvIdentities.Contains((row with { MachineKey = string.Empty, UserKey = row.MachineKey[2..] }).Identity);
+                var tracked = PlannerWorkflow.FindTrackedCsvLicenses(row, _register, _trackedKeys, !explicitUserKey,
+                    out var prefixless, out var otherCandidates);
                 var trackedDate = tracked.Length == 1 ? DateOnly.FromDateTime(tracked[0].License.ExpiryDate) : (DateOnly?)null;
-                var result = tracked.Length == 0 ? "Clé absente du suivi Nexus"
-                    : tracked.Length > 1 ? "Clé suivie · vérifier le module sur la fiche"
-                    : expiry != trackedDate ? "Écart d’échéance · données Planner à compléter"
-                    : "Échéance identique · données Planner à compléter";
+                var result = (tracked.Length, prefixless) switch
+                {
+                    (0, _) when otherCandidates => "Clé trouvée · vérifier la société ou le module",
+                    (0, _) => "Clé absente du suivi Nexus",
+                    (> 1, _) => "Clé suivie · vérifier le module sur la fiche",
+                    (1, true) when expiry != trackedDate => "Mail sans 0x · écart d’échéance · compléter pour Planner",
+                    (1, true) => "Mail sans 0x · échéance identique · compléter pour Planner",
+                    _ when expiry != trackedDate => "Écart d’échéance · données Planner à compléter",
+                    _ => "Échéance identique · données Planner à compléter"
+                };
                 return new ComparisonRow(row.CompanyName, row.Key, row.Module, ShowDate(expiry), ShowDate(trackedDate), result);
             }
 

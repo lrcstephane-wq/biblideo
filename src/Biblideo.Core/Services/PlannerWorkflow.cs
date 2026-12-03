@@ -1,3 +1,4 @@
+using System.Globalization;
 using Biblideo.Core.Models;
 
 namespace Biblideo.Core.Services;
@@ -236,6 +237,50 @@ public static class PlannerWorkflow
         foreach (var correction in applicable)
             current = current with { Licenses = Merge(current, [correction.Corrected], correction.Original.Row.Identity) };
         return current.Licenses;
+    }
+
+    public static BiblideoLicenseDetail[] FindTrackedCsvLicenses(PlannerLicenseRow row, PlannerRegister register,
+        ILookup<string, (ClientRecord Client, BiblideoLicenseDetail Detail)> tracked, bool allowPrefixless,
+        out bool prefixless, out bool hasOtherCandidates)
+    {
+        static bool SameCompanyName(string name, string expected) => !string.IsNullOrWhiteSpace(expected)
+            && CultureInfo.InvariantCulture.CompareInfo.Compare(name, expected,
+                CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols) == 0;
+
+        var clientIds = register.Licenses
+            .Where(item => !string.IsNullOrWhiteSpace(row.CompanyReference)
+                && string.Equals(row.CompanyReference.Trim(), item.Row.CompanyReference.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.ClientId).ToHashSet();
+        var mailModules = register.Licenses.Where(item => item.MailModule.Length > 0
+            && string.Equals(item.Row.Product, row.Product, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(item.Row.Version, row.Version, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(item.Row.Module, row.Module, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.MailModule).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        BiblideoLicenseDetail[] Match(string keyId) => tracked[keyId].Where(item =>
+            (clientIds.Count > 0 ? clientIds.Contains(item.Client.MetadataId)
+                : SameCompanyName(item.Client.DisplayName, row.CompanyName) || SameCompanyName(item.Client.DisplayName, row.CompanyReference)
+                  || SameCompanyName(item.Client.BaseName, row.CompanyName) || SameCompanyName(item.Client.BaseName, row.CompanyReference))
+            && item.Detail.RenewalProfile is null
+            && (string.IsNullOrWhiteSpace(item.Detail.License.Version)
+                || string.Equals(item.Detail.License.Version, row.Version, StringComparison.OrdinalIgnoreCase))
+            && (mailModules.Length == 0 || mailModules.Contains(item.Detail.License.Module ?? string.Empty, StringComparer.OrdinalIgnoreCase)))
+            .Select(item => item.Detail).ToArray();
+
+        prefixless = false;
+        hasOtherCandidates = tracked.Contains(row.KeyId);
+        var exact = Match(row.KeyId);
+        if (exact.Length != 0 || !PlannerCsv.HasMachinePrefix(row.MachineKey)
+            || row.MachineKey.Length <= 2 || row.UserKey.Length != 0) return exact;
+
+        var bareKey = row.MachineKey[2..];
+        if (!bareKey.All(Uri.IsHexDigit)) return exact;
+        var bareKeyId = LicenseManagementService.KeyFingerprint(bareKey);
+        hasOtherCandidates |= tracked.Contains(bareKeyId);
+        if (!allowPrefixless) return exact;
+        var bare = Match(bareKeyId);
+        prefixless = bare.Length > 0;
+        return bare;
     }
 
     public static bool IsMachineKeyCorrection(PlannerLicense license, PlannerLicense legacy) =>

@@ -623,6 +623,32 @@ try
           && correctedStorage.Licenses.Any(item => item.Row.MachineKey == "0X00Ee04" && item.Row.UserKey.Length == 0),
         "Le registre doit appliquer toutes les corrections en une écriture et conserver les échéances et les autres licences.");
 
+    var comparisonRow = machine with
+    {
+        CompanyName = licenseClient.DisplayName,
+        CompanyReference = licenseClient.DisplayName
+    };
+    var bareArchive = ArchivedMail("archive-sans-prefixe.msg", "version=xx, module=2, key=0ab12, date=07/12/2026");
+    var archivedDetail = new BiblideoLicenseDetail(bareArchive.Licenses.Single(), bareArchive.FullPath, false);
+    var trackedForCsv = new[] { (Client: licenseClient, Detail: archivedDetail) }.ToLookup(item => item.Detail.License.KeyId);
+    var found = PlannerWorkflow.FindTrackedCsvLicenses(comparisonRow, PlannerRegister.Empty, trackedForCsv,
+        allowPrefixless: true, out var foundWithoutPrefix, out _);
+    Check(found.Length == 1 && foundWithoutPrefix && DateOnly.FromDateTime(found[0].License.ExpiryDate) == baseline
+          && found[0].RenewalProfile is null,
+        "Le comparateur doit repérer le mail sans 0x du bon client et afficher sa date même sans fiche Planner.");
+    Check(PlannerWorkflow.FindTrackedCsvLicenses(comparisonRow with { CompanyName = "Autre", CompanyReference = "Autre" },
+            PlannerRegister.Empty, trackedForCsv, true, out _, out var otherCompany).Length == 0 && otherCompany
+          && PlannerWorkflow.FindTrackedCsvLicenses(comparisonRow, PlannerRegister.Empty, trackedForCsv,
+              false, out _, out var explicitUser).Length == 0 && explicitUser,
+        "Un autre client ou un droit Utilisateur explicite rend le rapprochement ambigu.");
+    var mappedModule = PlannerRegister.Empty with
+    {
+        Licenses = [adminRight with { Row = comparisonRow, MailModule = "1" }]
+    };
+    Check(PlannerWorkflow.FindTrackedCsvLicenses(comparisonRow, mappedModule, trackedForCsv,
+              true, out _, out var otherModule).Length == 0 && otherModule,
+        "Le comparateur ne doit pas afficher la date d’un autre module confirmé.");
+
     var priorRow = machine with { ExpirationDate = "11/30/2026" };
     var previewRows = PlannerWorkflow.ReviewRows([priorRow, machine, machine, userModule]);
     Check(previewRows.Length == 2 && previewRows.All(row => row.ExpirationDate == "12/07/2026"),
