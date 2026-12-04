@@ -801,8 +801,10 @@ try
     var sameBareKeyUser = prefixless with { Row = prefixless.Row with { Module = "Utilisateur" } };
     var ambiguousArchive = archivedBatchRegister with { Licenses = [.. archivedBatchRegister.Licenses, sameBareKeyUser] };
     var withoutMailModule = archivedBatchRegister with { Licenses = [correctedRight with { MailModule = "" }] };
+    var sameBareKeyReceipt = ArchivedMail("archive-cle-ambiguë.msg",
+        $"version=xx, module=2, key=0ab12, date={desired:dd/MM/yyyy}", recipient: "");
     Check(PlannerWorkflow.Confirm(withoutMailModule, [new(licenseClient.MetadataId, archivedRenewal)]).Single().ConfirmedUntil == desired
-          && PlannerWorkflow.Confirm(ambiguousArchive, [new(licenseClient.MetadataId, archivedRenewal)])
+          && PlannerWorkflow.Confirm(ambiguousArchive, [new(licenseClient.MetadataId, sameBareKeyReceipt)])
               .SequenceEqual(ambiguousArchive.Licenses),
         "Un module manquant est acceptable pour un retour d’archive unique, mais une vraie clé Utilisateur concurrente exclut la confirmation.");
 
