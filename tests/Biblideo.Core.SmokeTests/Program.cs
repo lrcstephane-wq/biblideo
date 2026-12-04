@@ -771,6 +771,41 @@ try
           && PlannerWorkflow.MatchReceipt(afterEditedReceipt, editedReceipt).Single().Row.ContactEmail == exportAddress,
         "Le retour à l’adresse ponctuelle doit confirmer la bonne échéance et rester identifiable dans la boîte d’arrivée.");
 
+    await correctionStorage.SetClientRenewalFrequencyAsync(correctedStorage.Revision, licenseClient.MetadataId, LicenseRenewalFrequency.Quarterly);
+    var beforeArchivedBatch = await correctionStorage.ReadPlannerAsync();
+    var correctedRight = beforeArchivedBatch.Licenses.Single(right => right.Row.Identity == adminRight.Row.Identity);
+    var archivedBatch = new PlannerBatch(Guid.NewGuid(), DateTimeOffset.UtcNow, "Test", [new(correctedRight, desired)]);
+    await correctionStorage.PreparePlannerBatchAsync(beforeArchivedBatch.Revision, archivedBatch, baseline.AddDays(-6), subscribers);
+    var archivedBatchRegister = await correctionStorage.ReadPlannerAsync();
+    var archivedRenewal = ArchivedMail("archive-renouvellement-ancienne-cle.msg",
+        $"version=xx, module=2, key=0AB12, date={desired:dd/MM/yyyy}", recipient: "");
+    var otherKeyReceipt = ArchivedMail("archive-autre-utilisateur.msg",
+        $"version=xx, module=2, key=111067, date={desired:dd/MM/yyyy}");
+    var wrongModuleReceipt = ArchivedMail("archive-autre-module.msg",
+        $"version=xx, module=1, key=0ab12, date={desired:dd/MM/yyyy}");
+    var wrongDateReceipt = ArchivedMail("archive-autre-echeance.msg",
+        $"version=xx, module=2, key=0ab12, date={desired.AddDays(-1):dd/MM/yyyy}");
+    await correctionStorage.ConfirmPlannerAsync([new(null, archivedRenewal), new(emptyClient.MetadataId, archivedRenewal),
+        new(licenseClient.MetadataId, otherKeyReceipt), new(licenseClient.MetadataId, wrongModuleReceipt),
+        new(licenseClient.MetadataId, wrongDateReceipt)]);
+    Check((await correctionStorage.ReadPlannerAsync()).Revision == archivedBatchRegister.Revision,
+        "Une ancienne clé sans client fiable, un autre client, un autre droit ou une autre échéance ne doit pas confirmer le lot.");
+    await correctionStorage.ConfirmPlannerAsync([new(licenseClient.MetadataId, archivedRenewal)]);
+    var afterArchivedBatch = await correctionStorage.ReadPlannerAsync();
+    var confirmedAlias = afterArchivedBatch.Licenses.Single(right => right.Row.Identity == correctedRight.Row.Identity);
+    Check(confirmedAlias.ConfirmedUntil == desired && confirmedAlias.Row.MachineKey == correctedRight.Row.MachineKey
+          && PlannerWorkflow.Pending(afterArchivedBatch).Count == 0
+          && licenseService.Summarize(licenseClient, [bareArchive, archivedRenewal], baseline.ToDateTime(TimeOnly.MinValue), 7,
+              registered: [confirmedAlias]).Licenses.Count == 1,
+        "Un retour déjà distribué avec l’ancienne clé sans 0x doit confirmer le lot, sans réintroduire l’ancien droit dans le suivi.");
+    var sameBareKeyUser = prefixless with { Row = prefixless.Row with { Module = "Utilisateur" } };
+    var ambiguousArchive = archivedBatchRegister with { Licenses = [.. archivedBatchRegister.Licenses, sameBareKeyUser] };
+    var withoutMailModule = archivedBatchRegister with { Licenses = [correctedRight with { MailModule = "" }] };
+    Check(PlannerWorkflow.Confirm(withoutMailModule, [new(licenseClient.MetadataId, archivedRenewal)]).Single().ConfirmedUntil == desired
+          && PlannerWorkflow.Confirm(ambiguousArchive, [new(licenseClient.MetadataId, archivedRenewal)])
+              .SequenceEqual(ambiguousArchive.Licenses),
+        "Un module manquant est acceptable pour un retour d’archive unique, mais une vraie clé Utilisateur concurrente exclut la confirmation.");
+
     File.WriteAllText(incoming.FullPath, "contenu msg de test");
     var licenseDestination = Path.Combine(restoredPath, "01_Licence_Biblideo");
     var move = licenseService.MoveVerified(incoming.FullPath, licenseDestination);

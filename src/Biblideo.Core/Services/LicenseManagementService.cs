@@ -105,8 +105,9 @@ public sealed partial class LicenseManagementService
         string UsageKey(ArchivedBiblideoLicense license) => unused.Contains(license.KeyId)
             ? license.KeyId : license.LegacyKeyId is { } legacy && unused.Contains(legacy) ? legacy : license.KeyId;
         var planner = (registered ?? []).ToLookup(row => row.Row.KeyId);
-        var previousKeys = planner.SelectMany(group => group).Where(row => row.PreviousUserKey is not null)
-            .ToLookup(row => KeyFingerprint(row.PreviousUserKey!));
+        var previousKeys = planner.SelectMany(group => group)
+            .SelectMany(row => PlannerWorkflow.PreviousMailKeyIds(row).Select(keyId => (keyId, row)))
+            .ToLookup(item => item.keyId, item => item.row);
         bool IsCovered(ArchivedBiblideoLicense license) => previousKeys[license.KeyId].Any(row =>
             (string.IsNullOrEmpty(license.Module) || string.Equals(row.MailModule, license.Module, StringComparison.OrdinalIgnoreCase))
             && (string.IsNullOrEmpty(license.Version) || string.Equals(row.Row.Version, license.Version, StringComparison.OrdinalIgnoreCase)))

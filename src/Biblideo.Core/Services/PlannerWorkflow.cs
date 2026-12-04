@@ -154,6 +154,8 @@ public static class PlannerWorkflow
         var repaired = RestoreMachinePrefixes(register, readable);
         var confirmed = repaired.ToDictionary(row => row.Row.Identity);
         var candidates = repaired.ToLookup(row => row.Row.KeyId);
+        var historicalKeys = repaired.SelectMany(row => PreviousMailKeyIds(row).Select(keyId => (keyId, row)))
+            .ToLookup(item => item.keyId, item => item.row);
         var exportAddresses = ReceiptExportAddresses(register);
         foreach (var receipt in readable)
         {
@@ -161,9 +163,16 @@ public static class PlannerWorkflow
             foreach (var item in receipt.Message.Licenses)
             {
                 var date = DateOnly.FromDateTime(item.ExpiryDate);
-                var matching = candidates[item.KeyId].Where(row => Matches(row, item)
-                    && (receipt.ClientId is null || receipt.ClientId == row.ClientId)
-                    && FindReceiptAddress(row, date, recipients, exportAddresses) is not null).ToArray();
+                var exact = candidates[item.KeyId].Where(row => Matches(row, item)
+                    && (receipt.ClientId is null || receipt.ClientId == row.ClientId)).ToArray();
+                var matching = exact.Where(row => FindReceiptAddress(row, date, recipients, exportAddresses) is not null).ToArray();
+                if (matching.Length == 0 && receipt.ClientId is { } owner)
+                {
+                    var archived = candidates[item.KeyId].Concat(historicalKeys[item.KeyId])
+                        .Where(row => row.ClientId == owner && CompatibleMailFields(row, item)).Distinct().ToArray();
+                    if (archived.Length == 1 && exportAddresses.Contains((owner, archived[0].Row.Identity, date)))
+                        matching = archived;
+                }
                 if (matching.Length != 1) continue;
                 var row = confirmed[matching[0].Row.Identity];
                 if (date > row.ConfirmedUntil) confirmed[row.Row.Identity] = row with { ConfirmedUntil = date };
@@ -336,8 +345,23 @@ public static class PlannerWorkflow
             .FirstOrDefault(address => recipients.Contains(LicenseManagementService.NormalizeEmail(address)));
     }
 
+    internal static IEnumerable<string> PreviousMailKeyIds(PlannerLicense license)
+    {
+        if (license.PreviousUserKey is not { } previous) return [];
+        return new[] { previous, previous.ToLowerInvariant(), previous.ToUpperInvariant() }
+            .Distinct(StringComparer.Ordinal).Select(key => LicenseManagementService.KeyFingerprint(key));
+    }
+
     public static bool Matches(PlannerLicense row, ArchivedBiblideoLicense item) =>
-        row.Row.KeyId == item.KeyId && row.MailModule.Length > 0
+        row.Row.KeyId == item.KeyId && MatchesMailFields(row, item);
+
+    private static bool MatchesMailFields(PlannerLicense row, ArchivedBiblideoLicense item) =>
+        row.MailModule.Length > 0
         && string.Equals(row.MailModule, item.Module, StringComparison.OrdinalIgnoreCase)
         && string.Equals(row.Row.Version, item.Version, StringComparison.OrdinalIgnoreCase);
+
+    private static bool CompatibleMailFields(PlannerLicense row, ArchivedBiblideoLicense item) =>
+        (string.IsNullOrEmpty(item.Module) || row.MailModule.Length == 0
+            || string.Equals(row.MailModule, item.Module, StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrEmpty(item.Version) || string.Equals(row.Row.Version, item.Version, StringComparison.OrdinalIgnoreCase));
 }
